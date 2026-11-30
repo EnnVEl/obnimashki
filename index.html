@@ -400,7 +400,7 @@
             const p = fwParticles[i];
             p.x += p.vx;
             p.y += p.vy;
-            p.vy += 0.055; // лёгкая гравитация
+            p.vy += 0.055;
             p.vx *= 0.985;
             p.vy *= 0.985;
             p.alpha -= p.decay;
@@ -581,30 +581,49 @@
     }
 
     function pushToCloudNow() {
-        if (!hasCloudStorage) return;
+        if (!hasCloudStorage) return Promise.resolve();
         setSyncDot('active');
+
+        const snapshot = {
+            revision: localSyncMeta.revision,
+            lastModified: localSyncMeta.lastModified,
+            counterOffset: counterOffset,
+            savedTzOffset: savedTzOffset,
+            settings: {
+                bgColor: settings.bgColor,
+                textColor: settings.textColor,
+                btnColor: settings.btnColor,
+                bgImageSettings: { ...(settings.bgImageSettings || { scale: 100, x: 0, y: 0 }) },
+                btnImageSettings: { ...(settings.btnImageSettings || { scale: 100, x: 0, y: 0 }) },
+            },
+            history: deserializeHistory(serializeHistory()),
+        };
 
         pushQueue = pushQueue.then(async () => {
             try {
-                const settingsJson = JSON.stringify({
-                    bgColor: settings.bgColor, textColor: settings.textColor, btnColor: settings.btnColor,
-                    bgImageSettings: settings.bgImageSettings, btnImageSettings: settings.btnImageSettings,
-                });
-                const serialized = serializeHistory();
+                const settingsJson = JSON.stringify(snapshot.settings);
+                const serialized = {};
+                for (const date in snapshot.history) {
+                    serialized[date] = snapshot.history[date].map(c => c.approx ? [c.t, c.h, 1] : [c.t, c.h]);
+                }
                 const chunks = splitHistoryIntoChunks(serialized);
-                const metaJson = JSON.stringify({ chunks: chunks.length, tz: savedTzOffset });
-                const syncMetaJson = JSON.stringify(localSyncMeta);
+                const metaJson = JSON.stringify({ chunks: chunks.length, tz: snapshot.savedTzOffset });
+                const syncMetaJson = JSON.stringify({
+                    revision: snapshot.revision,
+                    lastModified: snapshot.lastModified,
+                });
 
-                const entries = [
+                // Пишем данные и чанки первыми, а K_SYNC_META обновляем последним —
+                // чтобы при чтении из облака новое сохранение уже было записано целиком.
+                const dataEntries = [
                     [K_VERSION, String(VERSION)],
                     [K_SETTINGS, settingsJson],
                     [K_HISTORY_META, metaJson],
-                    [K_COUNTER_OFFSET, String(counterOffset)],
-                    [K_SYNC_META, syncMetaJson],
+                    [K_COUNTER_OFFSET, String(snapshot.counterOffset)],
                     ...chunks.map((chunk, i) => [K_HISTORY_CHUNK(i), JSON.stringify(chunk)]),
                 ];
 
-                for (const [k, v] of entries) {
+                for (const [k, v] of dataEntries) {
                     await cloudSet(k, v);
                 }
 
@@ -619,12 +638,16 @@
                     for (const k of toRemove) await cloudRemove(k);
                 } catch (e) {}
 
+                await cloudSet(K_SYNC_META, syncMetaJson);
+
                 setSyncDot('done');
                 setTimeout(() => { if (!syncInFlight) setSyncDot(''); }, 400);
             } catch (e) {
                 setSyncDot('');
             }
         });
+
+        return pushQueue;
     }
 
     function loadFromLocalStorage() {
@@ -796,19 +819,23 @@
         localSyncMeta.revision++;
         localSyncMeta.lastModified = Date.now();
         saveToLocalStorageImmediate();
-        pushToCloudNow();
+        return pushToCloudNow();
     }
 
-    function forceSaveToCloud() {
+    // Принудительное сохранение: утверждает текущие данные как самое новое сохранение в облаке
+    async function forceSaveToCloud() {
         localSyncMeta.revision++;
         localSyncMeta.lastModified = Date.now();
         saveToLocalStorageImmediate();
-        pushToCloudNow();
         closeSettingsFn();
+        await pushToCloudNow();
     }
 
+    // Принудительная синхронизация: всегда забирает актуальное последнее сохранение из облака
     async function forceSyncFromCloud() {
         if (!hasCloudStorage) return;
+        closeSettingsFn();
+        await pushQueue;
         if (syncInFlight) return;
         syncInFlight = true;
         setSyncDot('active');
@@ -817,17 +844,23 @@
             const cloudData = await fetchCloudFull();
             const cloudSyncMeta = cloudData.syncMeta;
 
-            if (cloudSyncMeta) {
+            if (cloudData.hasAnyData) {
                 applyCloudToMemory(cloudData);
-                localSyncMeta = { 
-                    revision: typeof cloudSyncMeta.revision === 'number' ? cloudSyncMeta.revision : (localSyncMeta.revision + 1), 
-                    lastModified: cloudSyncMeta.lastModified || Date.now() 
+                localSyncMeta = {
+                    revision: cloudSyncMeta && typeof cloudSyncMeta.revision === 'number'
+                        ? cloudSyncMeta.revision
+                        : Math.max(localSyncMeta.revision, 1),
+                    lastModified: cloudSyncMeta && cloudSyncMeta.lastModified
+                        ? cloudSyncMeta.lastModified
+                        : Date.now(),
                 };
                 saveToLocalStorageImmediate();
                 applyAllSettings();
                 if (calendarOverlay.classList.contains('open')) {
                     renderCalendar(currentYear, currentMonth);
                 }
+            } else if (localSyncMeta.revision > 0) {
+                await pushToCloudNow();
             }
             setSyncDot('done');
             setTimeout(() => setSyncDot(''), 600);
@@ -835,13 +868,13 @@
             setSyncDot('');
         } finally {
             syncInFlight = false;
-            closeSettingsFn();
         }
     }
 
     async function syncFromCloud(force) {
         if (!hasCloudStorage) return;
         if (!isInitialized) return;
+        await pushQueue;
         if (syncInFlight) return;
 
         syncInFlight = true;
@@ -851,7 +884,7 @@
 
             if (!cloudSyncMeta) {
                 if (localSyncMeta.revision > 0) {
-                    pushToCloudNow();
+                    await pushToCloudNow();
                 }
                 return;
             }
