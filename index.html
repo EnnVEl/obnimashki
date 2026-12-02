@@ -65,6 +65,18 @@
         .overlay.open .modal { transform: scale(1); }
         .modal h2 { font-size: 19px; margin-bottom: 12px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
         .modal h2 button { background: none; border: none; font-size: 22px; cursor: pointer; padding: 0 6px; color: #4a3a5a; }
+        #export-overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.65); backdrop-filter: blur(5px); z-index: 60; display: none; justify-content: center; align-items: center; padding: 12px; }
+        #export-overlay.open { display: flex; }
+        .export-box { background: #1a1424; color: #e8e0f0; width: 100%; max-width: 380px; max-height: 88%; border-radius: 22px; padding: 14px; display: flex; flex-direction: column; border: 1px solid #3a2a4a; box-shadow: 0 24px 48px rgba(0,0,0,0.55); font-family: 'SF Mono', Menlo, Consolas, monospace; }
+        .export-header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #33284a; margin-bottom: 8px; }
+        .export-title { font-size: 13px; font-weight: 700; color: #ffd78a; word-break: break-all; }
+        .export-close { background: none; border: none; color: #c0a0d0; font-size: 20px; cursor: pointer; padding: 0 4px; }
+        .export-textarea { width: 100%; min-height: 220px; flex: 1; background: #120c1a; color: #e8e0f0; border: 1px solid #2e2240; border-radius: 12px; padding: 10px; font-size: 12px; line-height: 1.5; resize: none; outline: none; user-select: text; -webkit-user-select: text; font-family: inherit; margin-bottom: 10px; }
+        .export-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+        .export-btn { flex: 1; min-width: 90px; padding: 8px 10px; border-radius: 12px; border: none; font-weight: 700; font-size: 11px; cursor: pointer; background: #6a4a8a; color: #fff; transition: 0.15s; font-family: inherit; }
+        .export-btn:active { transform: scale(0.97); }
+        .export-btn.secondary { background: #2a1e3a; color: #d4b0e0; border: 1px solid #44325c; }
+        .export-status { font-size: 11px; color: #7ce0a0; min-height: 16px; margin-bottom: 6px; }
         .setting-group { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid #f0eaf5; }
         .setting-group:last-of-type { border-bottom: none; margin-bottom: 4px; }
         .setting-group label { display: block; font-weight: 500; margin-bottom: 4px; font-size: 13px; color: #3a2a4a; }
@@ -167,13 +179,28 @@
                 <div class="hint-line"><span class="hint-cmd">Счётчик +5</span> / <span class="hint-cmd">Счётчик -3</span><br><span class="hint-desc">меняет ТОЛЬКО число счётчика.</span></div>
                 <div class="hint-line"><span class="hint-cmd">+ обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">добавляет реальную обнимашку</span></div>
                 <div class="hint-line"><span class="hint-cmd">- обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">удаляет ближайшую обнимашку</span></div>
-                <div class="hint-line"><span class="hint-cmd">экспорт день|неделя|месяц|год [дата]</span><br><span class="hint-desc">скачивает файл со всеми обнимашками за период</span></div>
+                <div class="hint-line"><span class="hint-cmd">экспорт день|неделя|месяц|год [дата]</span><br><span class="hint-desc">открывает отчёт со всеми обнимашками и даёт скачать/скопировать</span></div>
                 <div class="hint-line" style="margin-top:5px; padding-top:5px; border-top:1px solid #33284a;"><span class="hint-desc"><b style="color:#c0a0d0;">Дата:</b> <code>2026-09-29</code>, <code>сегодня</code>/<code>вчера</code>/<code>завтра</code><br><b style="color:#c0a0d0;">Время:</b> <code>14:30</code> или <code>14:30:45</code></span></div>
             </div>
             <div class="dev-log" id="dev-log"><div class="log-line log-sys">Панель готова.</div></div>
             <div class="dev-input-row">
-                <input type="text" class="dev-input" id="dev-input" placeholder="Счётчик +5" autocomplete="off" autocapitalize="off" spellcheck="false">
+                <input type="text" class="dev-input" id="dev-input" placeholder="экспорт день" autocomplete="off" autocapitalize="off" spellcheck="false">
                 <button class="dev-run" id="dev-run">RUN</button>
+            </div>
+        </div>
+    </div>
+    <div id="export-overlay">
+        <div class="export-box">
+            <div class="export-header">
+                <span class="export-title" id="export-filename">hugs.txt</span>
+                <button class="export-close" id="export-close">✕</button>
+            </div>
+            <div class="export-status" id="export-status"></div>
+            <textarea class="export-textarea" id="export-textarea" readonly></textarea>
+            <div class="export-actions">
+                <button class="export-btn" id="export-copy-btn">📋 Копировать</button>
+                <button class="export-btn secondary" id="export-download-btn">💾 Скачать .txt</button>
+                <button class="export-btn secondary" id="export-browser-btn">🌐 В браузере</button>
             </div>
         </div>
     </div>
@@ -309,6 +336,9 @@
     let currentMonth = new Date().getMonth();
     let selectedDate = null;
 
+    let lastExportFilename = 'hugs.txt';
+    let lastExportText = '';
+
     const app = document.getElementById('app');
     const fwCanvas = document.getElementById('fireworks-canvas');
     const fwCtx = fwCanvas.getContext('2d');
@@ -358,8 +388,15 @@
     const devRun = document.getElementById('dev-run');
     const devLog = document.getElementById('dev-log');
     const devUserLabel = document.getElementById('dev-user-label');
+    const exportOverlay = document.getElementById('export-overlay');
+    const exportFilenameEl = document.getElementById('export-filename');
+    const exportClose = document.getElementById('export-close');
+    const exportStatus = document.getElementById('export-status');
+    const exportTextarea = document.getElementById('export-textarea');
+    const exportCopyBtn = document.getElementById('export-copy-btn');
+    const exportDownloadBtn = document.getElementById('export-download-btn');
+    const exportBrowserBtn = document.getElementById('export-browser-btn');
 
-    // === ФЕЙЕРВЕРК НА КРУГЛЫЕ ЦИФРЫ (100, 200, 300...) ===
     let fwParticles = [];
     let fwAnimId = null;
 
@@ -383,12 +420,9 @@
             const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
             const speed = 1.8 + Math.random() * 4.2;
             fwParticles.push({
-                x: x,
-                y: y,
-                vx: Math.cos(angle) * speed,
-                vy: Math.sin(angle) * speed,
-                alpha: 1,
-                decay: 0.014 + Math.random() * 0.012,
+                x: x, y: y,
+                vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+                alpha: 1, decay: 0.014 + Math.random() * 0.012,
                 color: colors[Math.floor(Math.random() * colors.length)],
                 size: 2.2 + Math.random() * 2.2
             });
@@ -399,16 +433,10 @@
         fwCtx.clearRect(0, 0, fwCanvas.width, fwCanvas.height);
         for (let i = fwParticles.length - 1; i >= 0; i--) {
             const p = fwParticles[i];
-            p.x += p.vx;
-            p.y += p.vy;
-            p.vy += 0.055;
-            p.vx *= 0.985;
-            p.vy *= 0.985;
+            p.x += p.vx; p.y += p.vy;
+            p.vy += 0.055; p.vx *= 0.985; p.vy *= 0.985;
             p.alpha -= p.decay;
-            if (p.alpha <= 0) {
-                fwParticles.splice(i, 1);
-                continue;
-            }
+            if (p.alpha <= 0) { fwParticles.splice(i, 1); continue; }
             fwCtx.save();
             fwCtx.globalAlpha = Math.max(0, p.alpha);
             fwCtx.fillStyle = p.color;
@@ -417,18 +445,13 @@
             fwCtx.fill();
             fwCtx.restore();
         }
-        if (fwParticles.length > 0) {
-            fwAnimId = requestAnimationFrame(loopFireworks);
-        } else {
-            fwAnimId = null;
-            fwCtx.clearRect(0, 0, fwCanvas.width, fwCanvas.height);
-        }
+        if (fwParticles.length > 0) fwAnimId = requestAnimationFrame(loopFireworks);
+        else { fwAnimId = null; fwCtx.clearRect(0, 0, fwCanvas.width, fwCanvas.height); }
     }
 
     function launchFireworksShow() {
         resizeFireworksCanvas();
         try { tg?.HapticFeedback?.notificationOccurred?.('success'); } catch (e) {}
-
         const w = fwCanvas.width || 360;
         const h = fwCanvas.height || 640;
         const bursts = [
@@ -438,17 +461,13 @@
             { x: w * 0.35, y: h * 0.44, delay: 520 },
             { x: w * 0.65, y: h * 0.42, delay: 680 }
         ];
-
         bursts.forEach(b => {
             setTimeout(() => {
                 spawnFireworkBurst(b.x, b.y);
-                if (!fwAnimId) {
-                    fwAnimId = requestAnimationFrame(loopFireworks);
-                }
+                if (!fwAnimId) fwAnimId = requestAnimationFrame(loopFireworks);
             }, b.delay);
         });
     }
-    // ====================================================
 
     function byteSize(str) {
         let bytes = 0;
@@ -462,9 +481,7 @@
         return bytes;
     }
     function darkenColor(hex, percent) {
-        let r = parseInt(hex.slice(1,3), 16);
-        let g = parseInt(hex.slice(3,5), 16);
-        let b = parseInt(hex.slice(5,7), 16);
+        let r = parseInt(hex.slice(1,3), 16), g = parseInt(hex.slice(3,5), 16), b = parseInt(hex.slice(5,7), 16);
         r = Math.max(0, r - (r * percent / 100));
         g = Math.max(0, g - (g * percent / 100));
         b = Math.max(0, b - (b * percent / 100));
@@ -476,20 +493,14 @@
     }
     function formatClickTime(timestamp) {
         const d = new Date(timestamp);
-        const hh = String(d.getHours()).padStart(2, '0');
-        const mm = String(d.getMinutes()).padStart(2, '0');
-        const ss = String(d.getSeconds()).padStart(2, '0');
-        return `${hh}:${mm}:${ss}`;
+        return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
     }
     function calcHugCount() {
         let n = counterOffset;
         for (const d in history) n += history[d].length;
-        if (n < 0) n = 0;
-        return n;
+        return n < 0 ? 0 : n;
     }
-    function setSyncDot(state) {
-        syncDot.className = state || '';
-    }
+    function setSyncDot(state) { syncDot.className = state || ''; }
 
     function cloudSet(key, value) {
         return new Promise((resolve) => {
@@ -541,8 +552,7 @@
     function splitHistoryIntoChunks(serialized) {
         const dates = Object.keys(serialized);
         const chunks = [];
-        let current = {};
-        let currentSize = 2;
+        let current = {}, currentSize = 2;
         for (const date of dates) {
             const entry = JSON.stringify({ [date]: serialized[date] });
             const entrySize = byteSize(entry);
@@ -572,9 +582,7 @@
 
         const serialized = serializeHistory();
         const chunks = splitHistoryIntoChunks(serialized);
-        try {
-            localStorage.setItem(K_HISTORY_META, JSON.stringify({ chunks: chunks.length, tz: savedTzOffset }));
-        } catch (e) {}
+        try { localStorage.setItem(K_HISTORY_META, JSON.stringify({ chunks: chunks.length, tz: savedTzOffset })); } catch (e) {}
         chunks.forEach((chunk, i) => {
             try { localStorage.setItem(K_HISTORY_CHUNK(i), JSON.stringify(chunk)); } catch (e) {}
         });
@@ -584,22 +592,18 @@
     function pushToCloudNow() {
         if (!hasCloudStorage) return Promise.resolve();
         setSyncDot('active');
-
         const snapshot = {
             revision: localSyncMeta.revision,
             lastModified: localSyncMeta.lastModified,
             counterOffset: counterOffset,
             savedTzOffset: savedTzOffset,
             settings: {
-                bgColor: settings.bgColor,
-                textColor: settings.textColor,
-                btnColor: settings.btnColor,
+                bgColor: settings.bgColor, textColor: settings.textColor, btnColor: settings.btnColor,
                 bgImageSettings: { ...(settings.bgImageSettings || { scale: 100, x: 0, y: 0 }) },
                 btnImageSettings: { ...(settings.btnImageSettings || { scale: 100, x: 0, y: 0 }) },
             },
             history: deserializeHistory(serializeHistory()),
         };
-
         pushQueue = pushQueue.then(async () => {
             try {
                 const settingsJson = JSON.stringify(snapshot.settings);
@@ -609,11 +613,7 @@
                 }
                 const chunks = splitHistoryIntoChunks(serialized);
                 const metaJson = JSON.stringify({ chunks: chunks.length, tz: snapshot.savedTzOffset });
-                const syncMetaJson = JSON.stringify({
-                    revision: snapshot.revision,
-                    lastModified: snapshot.lastModified,
-                });
-
+                const syncMetaJson = JSON.stringify({ revision: snapshot.revision, lastModified: snapshot.lastModified });
                 const dataEntries = [
                     [K_VERSION, String(VERSION)],
                     [K_SETTINGS, settingsJson],
@@ -621,11 +621,7 @@
                     [K_COUNTER_OFFSET, String(snapshot.counterOffset)],
                     ...chunks.map((chunk, i) => [K_HISTORY_CHUNK(i), JSON.stringify(chunk)]),
                 ];
-
-                for (const [k, v] of dataEntries) {
-                    await cloudSet(k, v);
-                }
-
+                for (const [k, v] of dataEntries) await cloudSet(k, v);
                 try {
                     const allKeys = await cloudGetAllKeys();
                     const prefix = 'hugApp_' + ACCOUNT_KEY + '_history_';
@@ -636,16 +632,11 @@
                     });
                     for (const k of toRemove) await cloudRemove(k);
                 } catch (e) {}
-
                 await cloudSet(K_SYNC_META, syncMetaJson);
-
                 setSyncDot('done');
                 setTimeout(() => { if (!syncInFlight) setSyncDot(''); }, 400);
-            } catch (e) {
-                setSyncDot('');
-            }
+            } catch (e) { setSyncDot(''); }
         });
-
         return pushQueue;
     }
 
@@ -654,7 +645,6 @@
         const metaStr = localStorage.getItem(K_HISTORY_META);
         const offsetStr = localStorage.getItem(K_COUNTER_OFFSET);
         const syncMetaStr = localStorage.getItem(K_SYNC_META);
-
         if (settingsStr) {
             try {
                 const s = JSON.parse(settingsStr);
@@ -722,7 +712,6 @@
         if (metaStr) { try { metaObj = JSON.parse(metaStr); } catch (e) {} }
         let syncMetaObj = null;
         if (syncMetaStr) { try { syncMetaObj = JSON.parse(syncMetaStr); } catch (e) {} }
-
         let cloudHistory = {};
         if (metaObj && metaObj.chunks > 0) {
             const chunkPromises = [];
@@ -836,36 +825,27 @@
         if (syncInFlight) return;
         syncInFlight = true;
         setSyncDot('active');
-
         try {
             const cloudData = await fetchCloudFull();
             const cloudSyncMeta = cloudData.syncMeta;
-
             if (cloudData.hasAnyData) {
                 applyCloudToMemory(cloudData);
                 localSyncMeta = {
                     revision: cloudSyncMeta && typeof cloudSyncMeta.revision === 'number'
-                        ? cloudSyncMeta.revision
-                        : Math.max(localSyncMeta.revision, 1),
+                        ? cloudSyncMeta.revision : Math.max(localSyncMeta.revision, 1),
                     lastModified: cloudSyncMeta && cloudSyncMeta.lastModified
-                        ? cloudSyncMeta.lastModified
-                        : Date.now(),
+                        ? cloudSyncMeta.lastModified : Date.now(),
                 };
                 saveToLocalStorageImmediate();
                 applyAllSettings();
-                if (calendarOverlay.classList.contains('open')) {
-                    renderCalendar(currentYear, currentMonth);
-                }
+                if (calendarOverlay.classList.contains('open')) renderCalendar(currentYear, currentMonth);
             } else if (localSyncMeta.revision > 0) {
                 await pushToCloudNow();
             }
             setSyncDot('done');
             setTimeout(() => setSyncDot(''), 600);
-        } catch (e) {
-            setSyncDot('');
-        } finally {
-            syncInFlight = false;
-        }
+        } catch (e) { setSyncDot(''); }
+        finally { syncInFlight = false; }
     }
 
     async function syncFromCloud(force) {
@@ -873,37 +853,25 @@
         if (!isInitialized) return;
         await pushQueue;
         if (syncInFlight) return;
-
         syncInFlight = true;
-
         try {
             const cloudSyncMeta = await fetchCloudSyncMeta();
-
             if (!cloudSyncMeta) {
-                if (localSyncMeta.revision > 0) {
-                    await pushToCloudNow();
-                }
+                if (localSyncMeta.revision > 0) await pushToCloudNow();
                 return;
             }
-
             const cloudRev = typeof cloudSyncMeta.revision === 'number' ? cloudSyncMeta.revision : 1;
             const cloudModified = cloudSyncMeta.lastModified || 0;
             const localRev = localSyncMeta.revision;
             const localModified = localSyncMeta.lastModified || 0;
-
-            const cloudIsNewer =
-                cloudModified > localModified ||
-                (cloudModified === localModified && cloudRev > localRev);
-
+            const cloudIsNewer = cloudModified > localModified || (cloudModified === localModified && cloudRev > localRev);
             if (cloudIsNewer) {
                 const cloudData = await fetchCloudFull();
                 applyCloudToMemory(cloudData);
                 localSyncMeta = { revision: cloudRev, lastModified: cloudModified };
                 saveToLocalStorageImmediate();
                 applyAllSettings();
-                if (calendarOverlay.classList.contains('open')) {
-                    renderCalendar(currentYear, currentMonth);
-                }
+                if (calendarOverlay.classList.contains('open')) renderCalendar(currentYear, currentMonth);
             } else if (force && (localRev === 0 || localModified === 0)) {
                 const cloudData = await fetchCloudFull();
                 if (cloudData.hasAnyData) {
@@ -914,9 +882,7 @@
                 }
             }
         } catch (e) {}
-        finally {
-            syncInFlight = false;
-        }
+        finally { syncInFlight = false; }
     }
 
     function compressImage(file, maxDim, quality) {
@@ -927,8 +893,7 @@
                 img.onload = function() {
                     let w = img.width, h = img.height;
                     const ratio = Math.min(1, maxDim / Math.max(w, h));
-                    w = Math.round(w * ratio);
-                    h = Math.round(h * ratio);
+                    w = Math.round(w * ratio); h = Math.round(h * ratio);
                     const canvas = document.createElement('canvas');
                     canvas.width = w; canvas.height = h;
                     const ctx = canvas.getContext('2d');
@@ -1078,11 +1043,7 @@
         history[key].push({ t: now.getTime(), h: tz });
         updateCounter();
         markLocalChange();
-
-        if (hugCount > prevCount && hugCount > 0 && hugCount % 100 === 0) {
-            launchFireworksShow();
-        }
-
+        if (hugCount > prevCount && hugCount > 0 && hugCount % 100 === 0) launchFireworksShow();
         if (calendarOverlay.classList.contains('open') && selectedDate === key) showDayInfo(key);
         if (calendarOverlay.classList.contains('open')) renderCalendar(currentYear, currentMonth);
     }
@@ -1115,7 +1076,7 @@
     }
     function dateKeyFromParts(p) { return p.y + '-' + String(p.m).padStart(2,'0') + '-' + String(p.d).padStart(2,'0'); }
 
-    // === ЭКСПОРТ / СКАЧИВАНИЕ ОПИСАНИЯ ОБНИМАШЕК ===
+    // === ЭКСПОРТ И ОТКРЫТИЕ ОТЧЁТА В MINI APP ===
     function parseExportAnchorDate(token) {
         if (!token) {
             const t = new Date();
@@ -1132,9 +1093,7 @@
         }
 
         const yOnly = token.match(/^(\d{4})$/);
-        if (yOnly) {
-            return new Date(parseInt(yOnly[1], 10), 0, 1);
-        }
+        if (yOnly) return new Date(parseInt(yOnly[1], 10), 0, 1);
         return null;
     }
 
@@ -1145,49 +1104,104 @@
         return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
     }
     function formatDateHuman(d) {
-        const dd = String(d.getDate()).padStart(2, '0');
-        const mm = String(d.getMonth() + 1).padStart(2, '0');
-        const yyyy = d.getFullYear();
-        return `${dd}.${mm}.${yyyy}`;
+        return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
     }
 
-    function triggerTextFileDownload(filename, content) {
-        const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-
+    function attemptDirectDownload(filename, content) {
+        let triggered = false;
         try {
-            if (tg && typeof tg.downloadFile === 'function') {
-                tg.downloadFile({ url: url, file_name: filename });
-            }
+            const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            link.style.display = 'none';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 4000);
+            triggered = true;
         } catch (e) {}
 
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = filename;
-        link.style.display = 'none';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        try {
+            const dataUri = 'data:text/plain;charset=utf-8,' + encodeURIComponent(content);
+            const link2 = document.createElement('a');
+            link2.href = dataUri;
+            link2.download = filename;
+            link2.style.display = 'none';
+            document.body.appendChild(link2);
+            link2.click();
+            document.body.removeChild(link2);
+            triggered = true;
+        } catch (e) {}
 
-        setTimeout(() => {
-            try { URL.revokeObjectURL(url); } catch (e) {}
-        }, 4000);
+        return triggered;
     }
+
+    function openExportModal(filename, content, statusMsg) {
+        lastExportFilename = filename;
+        lastExportText = content;
+        exportFilenameEl.textContent = filename;
+        exportTextarea.value = content;
+        exportStatus.textContent = statusMsg || '';
+        exportOverlay.classList.add('open');
+    }
+
+    exportClose.addEventListener('click', () => exportOverlay.classList.remove('open'));
+    exportOverlay.addEventListener('click', function(e) { if (e.target === this) exportOverlay.classList.remove('open'); });
+
+    exportCopyBtn.addEventListener('click', async function() {
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(lastExportText);
+                exportStatus.textContent = '✅ Скопировано в буфер обмена';
+                return;
+            }
+        } catch (e) {}
+        exportTextarea.focus();
+        exportTextarea.select();
+        try {
+            document.execCommand('copy');
+            exportStatus.textContent = '✅ Выделено и скопировано';
+        } catch (e) {
+            exportStatus.textContent = 'ℹ️ Выделите текст вручную и скопируйте';
+        }
+    });
+
+    exportDownloadBtn.addEventListener('click', function() {
+        const ok = attemptDirectDownload(lastExportFilename, lastExportText);
+        exportStatus.textContent = ok
+            ? 'ℹ️ Запрос на скачивание отправлен. Если в «Файлах» пусто — используйте «Копировать» или «В браузере».'
+            : '⚠️ Браузер Telegram заблокировал прямое скачивание файла.';
+    });
+
+    exportBrowserBtn.addEventListener('click', function() {
+        try {
+            const blob = new Blob([lastExportText], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            if (tg && typeof tg.openLink === 'function') {
+                tg.openLink(url);
+                exportStatus.textContent = '🌐 Открыто во внешнем браузере';
+            } else {
+                window.open(url, '_blank');
+                exportStatus.textContent = '🌐 Открыто в новой вкладке';
+            }
+            setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 10000);
+        } catch (e) {
+            exportStatus.textContent = '❌ Не удалось открыть во внешнем браузере';
+        }
+    });
 
     function cmdExport(periodRaw, dateToken) {
         const pLow = (periodRaw || '').toLowerCase();
         let periodType = null;
         let anchorToken = dateToken || null;
 
-        if (pLow === 'день' || pLow === 'day') {
-            periodType = 'day';
-        } else if (pLow === 'неделя' || pLow === 'week') {
-            periodType = 'week';
-        } else if (pLow === 'месяц' || pLow === 'month') {
-            periodType = 'month';
-        } else if (pLow === 'год' || pLow === 'year') {
-            periodType = 'year';
-        } else if (parseExportAnchorDate(periodRaw)) {
+        if (pLow === 'день' || pLow === 'day') periodType = 'day';
+        else if (pLow === 'неделя' || pLow === 'week') periodType = 'week';
+        else if (pLow === 'месяц' || pLow === 'month') periodType = 'month';
+        else if (pLow === 'год' || pLow === 'year') periodType = 'year';
+        else if (parseExportAnchorDate(periodRaw)) {
             periodType = 'day';
             anchorToken = periodRaw;
         }
@@ -1203,10 +1217,7 @@
             return;
         }
 
-        let startMs = 0;
-        let endMs = 0;
-        let periodLabel = '';
-        let fileTag = '';
+        let startMs = 0, endMs = 0, periodLabel = '', fileTag = '';
 
         if (periodType === 'day') {
             startMs = toStartOfDay(anchorDate);
@@ -1225,21 +1236,16 @@
             periodLabel = `Неделя (${formatDateHuman(mon)} — ${formatDateHuman(sun)})`;
             fileTag = `week_${kMon}`;
         } else if (periodType === 'month') {
-            const y = anchorDate.getFullYear();
-            const m = anchorDate.getMonth();
-            const first = new Date(y, m, 1);
-            const last = new Date(y, m + 1, 0);
-            startMs = toStartOfDay(first);
-            endMs = toEndOfDay(last);
+            const y = anchorDate.getFullYear(), m = anchorDate.getMonth();
+            startMs = toStartOfDay(new Date(y, m, 1));
+            endMs = toEndOfDay(new Date(y, m + 1, 0));
             const mm = String(m + 1).padStart(2, '0');
             periodLabel = `Месяц (${mm}.${y})`;
             fileTag = `month_${y}-${mm}`;
         } else if (periodType === 'year') {
             const y = anchorDate.getFullYear();
-            const first = new Date(y, 0, 1);
-            const last = new Date(y, 11, 31);
-            startMs = toStartOfDay(first);
-            endMs = toEndOfDay(last);
+            startMs = toStartOfDay(new Date(y, 0, 1));
+            endMs = toEndOfDay(new Date(y, 11, 31));
             periodLabel = `Год (${y})`;
             fileTag = `year_${y}`;
         }
@@ -1256,30 +1262,34 @@
         }
         matched.sort((a, b) => a.t - b.t);
 
-        const lines = [];
-        lines.push('ОБНИМАШКИ — ПОЛНЫЙ ОТЧЁТ');
-        lines.push(`Период: ${periodLabel}`);
-        lines.push(`Всего обнимашек за период: ${matched.length}`);
-        lines.push('----------------------------------------');
-
+        const lines = [
+            'ОБНИМАШКИ — ПОЛНЫЙ ОТЧЁТ',
+            `Период: ${periodLabel}`,
+            `Всего обнимашек за период: ${matched.length}`,
+            '----------------------------------------'
+        ];
         if (matched.length === 0) {
             lines.push('За выбранный период обнимашек не зафиксировано.');
         } else {
             matched.forEach((entry, idx) => {
                 const dt = new Date(entry.t);
-                const dStr = formatDateHuman(dt);
-                const tStr = formatClickTime(entry.t);
                 const approxMark = entry.approx ? ' (~)' : '';
-                lines.push(`${idx + 1}. ${dStr} в ${tStr}${approxMark}`);
+                lines.push(`${idx + 1}. ${formatDateHuman(dt)} в ${formatClickTime(entry.t)}${approxMark}`);
             });
         }
 
         const reportText = lines.join('\n');
         const fileName = `hugs_${fileTag}.txt`;
-        triggerTextFileDownload(fileName, reportText);
-        devLogLine(`✅ Экспортировано ${matched.length} обнимашек (${periodLabel}) → ${fileName}`, 'log-ok');
+        const triedDownload = attemptDirectDownload(fileName, reportText);
+        openExportModal(
+            fileName,
+            reportText,
+            triedDownload
+                ? '⚠️ В Mini App файл мог не попасть в «Файлы» — воспользуйтесь «Копировать» или «В браузере».'
+                : '📋 Отчёт готов: скопируйте текст или откройте в браузере.'
+        );
+        devLogLine(`📄 Отчёт готов (${matched.length} шт., ${periodLabel}) → ${fileName}`, 'log-ok');
     }
-    // ==============================================
 
     function cmdCounter(amountStr) {
         const amount = parseInt(amountStr, 10);
@@ -1288,12 +1298,10 @@
         const before = hugCount;
         counterOffset += amount;
         const newCount = calcHugCount();
-        if (newCount < 0) { counterOffset -= newCount; }
+        if (newCount < 0) counterOffset -= newCount;
         updateCounter();
         markLocalChange();
-        if (hugCount !== before && hugCount > 0 && hugCount % 100 === 0) {
-            launchFireworksShow();
-        }
+        if (hugCount !== before && hugCount > 0 && hugCount % 100 === 0) launchFireworksShow();
         devLogLine(`✅ Счётчик: ${before} → ${hugCount} (${amount > 0 ? '+' : ''}${amount}).`, 'log-ok');
     }
     function cmdHug(sign, dateStr, timeStr) {
@@ -1311,9 +1319,7 @@
             history[key].push({ t: ts, h: tz });
             updateCounter();
             markLocalChange();
-            if (hugCount !== before && hugCount > 0 && hugCount % 100 === 0) {
-                launchFireworksShow();
-            }
+            if (hugCount !== before && hugCount > 0 && hugCount % 100 === 0) launchFireworksShow();
             devLogLine(`✅ Добавлена обнимашка: ${key} (счётчик: ${hugCount})`, 'log-ok');
         } else {
             const arr = history[key];
@@ -1510,14 +1516,10 @@
         applyAllSettings();
         resizeFireworksCanvas();
         isInitialized = true;
-
         await syncFromCloud(true);
-
         if (checkDevAccess()) devBtn.classList.add('show');
-
         const today = new Date();
         selectedDate = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
-
         setTimeout(checkTimezoneChange, 800);
     }
 
