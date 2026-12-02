@@ -179,7 +179,7 @@
                 <div class="hint-line"><span class="hint-cmd">Счётчик +5</span> / <span class="hint-cmd">Счётчик -3</span><br><span class="hint-desc">меняет ТОЛЬКО число счётчика.</span></div>
                 <div class="hint-line"><span class="hint-cmd">+ обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">добавляет реальную обнимашку</span></div>
                 <div class="hint-line"><span class="hint-cmd">- обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">удаляет ближайшую обнимашку</span></div>
-                <div class="hint-line"><span class="hint-cmd">экспорт день|неделя|месяц|год [дата]</span><br><span class="hint-desc">открывает отчёт со всеми обнимашками и даёт скачать/скопировать</span></div>
+                <div class="hint-line"><span class="hint-cmd">экспорт день|неделя|месяц|год [дата]</span><br><span class="hint-desc">сохраняет/открывает файл с обнимашками за период</span></div>
                 <div class="hint-line" style="margin-top:5px; padding-top:5px; border-top:1px solid #33284a;"><span class="hint-desc"><b style="color:#c0a0d0;">Дата:</b> <code>2026-09-29</code>, <code>сегодня</code>/<code>вчера</code>/<code>завтра</code><br><b style="color:#c0a0d0;">Время:</b> <code>14:30</code> или <code>14:30:45</code></span></div>
             </div>
             <div class="dev-log" id="dev-log"><div class="log-line log-sys">Панель готова.</div></div>
@@ -198,9 +198,8 @@
             <div class="export-status" id="export-status"></div>
             <textarea class="export-textarea" id="export-textarea" readonly></textarea>
             <div class="export-actions">
-                <button class="export-btn" id="export-copy-btn">📋 Копировать</button>
-                <button class="export-btn secondary" id="export-download-btn">💾 Скачать .txt</button>
-                <button class="export-btn secondary" id="export-browser-btn">🌐 В браузере</button>
+                <button class="export-btn" id="export-download-btn">💾 Сохранить файл</button>
+                <button class="export-btn secondary" id="export-copy-btn">📋 Копировать</button>
             </div>
         </div>
     </div>
@@ -395,7 +394,6 @@
     const exportTextarea = document.getElementById('export-textarea');
     const exportCopyBtn = document.getElementById('export-copy-btn');
     const exportDownloadBtn = document.getElementById('export-download-btn');
-    const exportBrowserBtn = document.getElementById('export-browser-btn');
 
     let fwParticles = [];
     let fwAnimId = null;
@@ -1076,7 +1074,7 @@
     }
     function dateKeyFromParts(p) { return p.y + '-' + String(p.m).padStart(2,'0') + '-' + String(p.d).padStart(2,'0'); }
 
-    // === ЭКСПОРТ И ОТКРЫТИЕ ОТЧЁТА В MINI APP ===
+    // === СОХРАНЕНИЕ ФАЙЛА НА ТЕЛЕФОН ===
     function parseExportAnchorDate(token) {
         if (!token) {
             const t = new Date();
@@ -1107,35 +1105,35 @@
         return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
     }
 
-    function attemptDirectDownload(filename, content) {
-        let triggered = false;
+    async function saveFileToPhone(filename, content) {
         try {
-            const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+            const file = new File([content], filename, { type: 'text/plain;charset=utf-8' });
+            if (navigator.canShare && navigator.canShare({ files: [file] }) && typeof navigator.share === 'function') {
+                await navigator.share({ files: [file], title: filename });
+                return { ok: true, method: 'share' };
+            }
+        } catch (e) {
+            if (e && e.name === 'AbortError') {
+                return { ok: false, method: 'share-cancel' };
+            }
+        }
+
+        try {
+            const blob = new Blob([content], { type: 'application/octet-stream' });
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
             link.download = filename;
+            link.rel = 'noopener';
             link.style.display = 'none';
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
             setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 4000);
-            triggered = true;
-        } catch (e) {}
-
-        try {
-            const dataUri = 'data:text/plain;charset=utf-8,' + encodeURIComponent(content);
-            const link2 = document.createElement('a');
-            link2.href = dataUri;
-            link2.download = filename;
-            link2.style.display = 'none';
-            document.body.appendChild(link2);
-            link2.click();
-            document.body.removeChild(link2);
-            triggered = true;
-        } catch (e) {}
-
-        return triggered;
+            return { ok: true, method: 'download' };
+        } catch (e) {
+            return { ok: false, method: 'error' };
+        }
     }
 
     function openExportModal(filename, content, statusMsg) {
@@ -1149,6 +1147,17 @@
 
     exportClose.addEventListener('click', () => exportOverlay.classList.remove('open'));
     exportOverlay.addEventListener('click', function(e) { if (e.target === this) exportOverlay.classList.remove('open'); });
+
+    exportDownloadBtn.addEventListener('click', async function() {
+        const res = await saveFileToPhone(lastExportFilename, lastExportText);
+        if (res.method === 'share') {
+            exportStatus.textContent = '✅ Файл передан в меню сохранения телефона';
+        } else if (res.method === 'share-cancel') {
+            exportStatus.textContent = 'ℹ️ Сохранение отменено';
+        } else {
+            exportStatus.textContent = '⚠️ Встроенный браузер Telegram может не сохранять файлы напрямую';
+        }
+    });
 
     exportCopyBtn.addEventListener('click', async function() {
         try {
@@ -1168,31 +1177,7 @@
         }
     });
 
-    exportDownloadBtn.addEventListener('click', function() {
-        const ok = attemptDirectDownload(lastExportFilename, lastExportText);
-        exportStatus.textContent = ok
-            ? 'ℹ️ Запрос на скачивание отправлен. Если в «Файлах» пусто — используйте «Копировать» или «В браузере».'
-            : '⚠️ Браузер Telegram заблокировал прямое скачивание файла.';
-    });
-
-    exportBrowserBtn.addEventListener('click', function() {
-        try {
-            const blob = new Blob([lastExportText], { type: 'text/plain;charset=utf-8' });
-            const url = URL.createObjectURL(blob);
-            if (tg && typeof tg.openLink === 'function') {
-                tg.openLink(url);
-                exportStatus.textContent = '🌐 Открыто во внешнем браузере';
-            } else {
-                window.open(url, '_blank');
-                exportStatus.textContent = '🌐 Открыто в новой вкладке';
-            }
-            setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 10000);
-        } catch (e) {
-            exportStatus.textContent = '❌ Не удалось открыть во внешнем браузере';
-        }
-    });
-
-    function cmdExport(periodRaw, dateToken) {
+    async function cmdExport(periodRaw, dateToken) {
         const pLow = (periodRaw || '').toLowerCase();
         let periodType = null;
         let anchorToken = dateToken || null;
@@ -1280,15 +1265,18 @@
 
         const reportText = lines.join('\n');
         const fileName = `hugs_${fileTag}.txt`;
-        const triedDownload = attemptDirectDownload(fileName, reportText);
-        openExportModal(
-            fileName,
-            reportText,
-            triedDownload
-                ? '⚠️ В Mini App файл мог не попасть в «Файлы» — воспользуйтесь «Копировать» или «В браузере».'
-                : '📋 Отчёт готов: скопируйте текст или откройте в браузере.'
-        );
-        devLogLine(`📄 Отчёт готов (${matched.length} шт., ${periodLabel}) → ${fileName}`, 'log-ok');
+        const saveRes = await saveFileToPhone(fileName, reportText);
+
+        if (saveRes.method === 'share') {
+            devLogLine(`✅ Открыто сохранение файла ${fileName} (${matched.length} шт.)`, 'log-ok');
+        } else {
+            openExportModal(
+                fileName,
+                reportText,
+                '⚠️ Встроенный браузер Telegram обычно блокирует скачивание файлов напрямую. Нажмите «Сохранить файл» или «Копировать».'
+            );
+            devLogLine(`⚠️ WebView мог не скачать ${fileName} в файлы — открыто окно отчёта (${matched.length} шт.)`, 'log-info');
+        }
     }
 
     function cmdCounter(amountStr) {
