@@ -167,6 +167,7 @@
                 <div class="hint-line"><span class="hint-cmd">Счётчик +5</span> / <span class="hint-cmd">Счётчик -3</span><br><span class="hint-desc">меняет ТОЛЬКО число счётчика.</span></div>
                 <div class="hint-line"><span class="hint-cmd">+ обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">добавляет реальную обнимашку</span></div>
                 <div class="hint-line"><span class="hint-cmd">- обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">удаляет ближайшую обнимашку</span></div>
+                <div class="hint-line"><span class="hint-cmd">экспорт день|неделя|месяц|год [дата]</span><br><span class="hint-desc">скачивает файл со всеми обнимашками за период</span></div>
                 <div class="hint-line" style="margin-top:5px; padding-top:5px; border-top:1px solid #33284a;"><span class="hint-desc"><b style="color:#c0a0d0;">Дата:</b> <code>2026-09-29</code>, <code>сегодня</code>/<code>вчера</code>/<code>завтра</code><br><b style="color:#c0a0d0;">Время:</b> <code>14:30</code> или <code>14:30:45</code></span></div>
             </div>
             <div class="dev-log" id="dev-log"><div class="log-line log-sys">Панель готова.</div></div>
@@ -613,8 +614,6 @@
                     lastModified: snapshot.lastModified,
                 });
 
-                // Пишем данные и чанки первыми, а K_SYNC_META обновляем последним —
-                // чтобы при чтении из облака новое сохранение уже было записано целиком.
                 const dataEntries = [
                     [K_VERSION, String(VERSION)],
                     [K_SETTINGS, settingsJson],
@@ -822,7 +821,6 @@
         return pushToCloudNow();
     }
 
-    // Принудительное сохранение: утверждает текущие данные как самое новое сохранение в облаке
     async function forceSaveToCloud() {
         localSyncMeta.revision++;
         localSyncMeta.lastModified = Date.now();
@@ -831,7 +829,6 @@
         await pushToCloudNow();
     }
 
-    // Принудительная синхронизация: всегда забирает актуальное последнее сохранение из облака
     async function forceSyncFromCloud() {
         if (!hasCloudStorage) return;
         closeSettingsFn();
@@ -1117,6 +1114,173 @@
         return { h, mi, se };
     }
     function dateKeyFromParts(p) { return p.y + '-' + String(p.m).padStart(2,'0') + '-' + String(p.d).padStart(2,'0'); }
+
+    // === ЭКСПОРТ / СКАЧИВАНИЕ ОПИСАНИЯ ОБНИМАШЕК ===
+    function parseExportAnchorDate(token) {
+        if (!token) {
+            const t = new Date();
+            return new Date(t.getFullYear(), t.getMonth(), t.getDate());
+        }
+        const dp = parseDevDate(token);
+        if (dp) return new Date(dp.y, dp.m - 1, dp.d);
+
+        const ym = token.match(/^(\d{4})-(\d{1,2})$/);
+        if (ym) {
+            const y = parseInt(ym[1], 10);
+            const m = parseInt(ym[2], 10);
+            if (m >= 1 && m <= 12) return new Date(y, m - 1, 1);
+        }
+
+        const yOnly = token.match(/^(\d{4})$/);
+        if (yOnly) {
+            return new Date(parseInt(yOnly[1], 10), 0, 1);
+        }
+        return null;
+    }
+
+    function toStartOfDay(d) {
+        return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+    }
+    function toEndOfDay(d) {
+        return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
+    }
+    function formatDateHuman(d) {
+        const dd = String(d.getDate()).padStart(2, '0');
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const yyyy = d.getFullYear();
+        return `${dd}.${mm}.${yyyy}`;
+    }
+
+    function triggerTextFileDownload(filename, content) {
+        const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+
+        try {
+            if (tg && typeof tg.downloadFile === 'function') {
+                tg.downloadFile({ url: url, file_name: filename });
+            }
+        } catch (e) {}
+
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+        setTimeout(() => {
+            try { URL.revokeObjectURL(url); } catch (e) {}
+        }, 4000);
+    }
+
+    function cmdExport(periodRaw, dateToken) {
+        const pLow = (periodRaw || '').toLowerCase();
+        let periodType = null;
+        let anchorToken = dateToken || null;
+
+        if (pLow === 'день' || pLow === 'day') {
+            periodType = 'day';
+        } else if (pLow === 'неделя' || pLow === 'week') {
+            periodType = 'week';
+        } else if (pLow === 'месяц' || pLow === 'month') {
+            periodType = 'month';
+        } else if (pLow === 'год' || pLow === 'year') {
+            periodType = 'year';
+        } else if (parseExportAnchorDate(periodRaw)) {
+            periodType = 'day';
+            anchorToken = periodRaw;
+        }
+
+        if (!periodType) {
+            devLogLine('❌ Укажите период: день, неделя, месяц или год (например: экспорт месяц)', 'log-err');
+            return;
+        }
+
+        const anchorDate = parseExportAnchorDate(anchorToken);
+        if (!anchorDate) {
+            devLogLine('❌ Неверная дата для экспорта: ' + anchorToken, 'log-err');
+            return;
+        }
+
+        let startMs = 0;
+        let endMs = 0;
+        let periodLabel = '';
+        let fileTag = '';
+
+        if (periodType === 'day') {
+            startMs = toStartOfDay(anchorDate);
+            endMs = toEndOfDay(anchorDate);
+            const hStr = formatDateHuman(anchorDate);
+            const kStr = dateKeyFromParts({ y: anchorDate.getFullYear(), m: anchorDate.getMonth() + 1, d: anchorDate.getDate() });
+            periodLabel = `День (${hStr})`;
+            fileTag = `day_${kStr}`;
+        } else if (periodType === 'week') {
+            const dow = anchorDate.getDay() === 0 ? 6 : anchorDate.getDay() - 1;
+            const mon = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), anchorDate.getDate() - dow);
+            const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+            startMs = toStartOfDay(mon);
+            endMs = toEndOfDay(sun);
+            const kMon = dateKeyFromParts({ y: mon.getFullYear(), m: mon.getMonth() + 1, d: mon.getDate() });
+            periodLabel = `Неделя (${formatDateHuman(mon)} — ${formatDateHuman(sun)})`;
+            fileTag = `week_${kMon}`;
+        } else if (periodType === 'month') {
+            const y = anchorDate.getFullYear();
+            const m = anchorDate.getMonth();
+            const first = new Date(y, m, 1);
+            const last = new Date(y, m + 1, 0);
+            startMs = toStartOfDay(first);
+            endMs = toEndOfDay(last);
+            const mm = String(m + 1).padStart(2, '0');
+            periodLabel = `Месяц (${mm}.${y})`;
+            fileTag = `month_${y}-${mm}`;
+        } else if (periodType === 'year') {
+            const y = anchorDate.getFullYear();
+            const first = new Date(y, 0, 1);
+            const last = new Date(y, 11, 31);
+            startMs = toStartOfDay(first);
+            endMs = toEndOfDay(last);
+            periodLabel = `Год (${y})`;
+            fileTag = `year_${y}`;
+        }
+
+        const matched = [];
+        for (const dateKey in history) {
+            const arr = history[dateKey];
+            if (!Array.isArray(arr)) continue;
+            for (const item of arr) {
+                if (typeof item.t === 'number' && item.t >= startMs && item.t <= endMs) {
+                    matched.push({ t: item.t, approx: !!item.approx });
+                }
+            }
+        }
+        matched.sort((a, b) => a.t - b.t);
+
+        const lines = [];
+        lines.push('ОБНИМАШКИ — ПОЛНЫЙ ОТЧЁТ');
+        lines.push(`Период: ${periodLabel}`);
+        lines.push(`Всего обнимашек за период: ${matched.length}`);
+        lines.push('----------------------------------------');
+
+        if (matched.length === 0) {
+            lines.push('За выбранный период обнимашек не зафиксировано.');
+        } else {
+            matched.forEach((entry, idx) => {
+                const dt = new Date(entry.t);
+                const dStr = formatDateHuman(dt);
+                const tStr = formatClickTime(entry.t);
+                const approxMark = entry.approx ? ' (~)' : '';
+                lines.push(`${idx + 1}. ${dStr} в ${tStr}${approxMark}`);
+            });
+        }
+
+        const reportText = lines.join('\n');
+        const fileName = `hugs_${fileTag}.txt`;
+        triggerTextFileDownload(fileName, reportText);
+        devLogLine(`✅ Экспортировано ${matched.length} обнимашек (${periodLabel}) → ${fileName}`, 'log-ok');
+    }
+    // ==============================================
+
     function cmdCounter(amountStr) {
         const amount = parseInt(amountStr, 10);
         if (isNaN(amount)) { devLogLine('❌ Неверное число: ' + amountStr, 'log-err'); return; }
@@ -1176,6 +1340,8 @@
         if (m) { cmdCounter(m[1]); return; }
         m = cmd.match(/^([+-])\s*обнимашка\s+(\S+)(?:\s+(\S+))?\s*$/i);
         if (m) { cmdHug(m[1], m[2], m[3] || null); return; }
+        m = cmd.match(/^(?:экспорт|скачать|выгрузка|export)(?:\s+(\S+))?(?:\s+(\S+))?\s*$/i);
+        if (m) { cmdExport(m[1] || 'день', m[2] || null); return; }
         devLogLine('❌ Неизвестная команда.', 'log-err');
     }
     function openDevPanel() {
