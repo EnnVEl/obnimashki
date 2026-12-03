@@ -179,12 +179,14 @@
                 <div class="hint-line"><span class="hint-cmd">Счётчик +5</span> / <span class="hint-cmd">Счётчик -3</span><br><span class="hint-desc">меняет ТОЛЬКО число счётчика.</span></div>
                 <div class="hint-line"><span class="hint-cmd">+ обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">добавляет реальную обнимашку</span></div>
                 <div class="hint-line"><span class="hint-cmd">- обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">удаляет ближайшую обнимашку</span></div>
-                <div class="hint-line"><span class="hint-cmd">экспорт день|неделя|месяц|год [дата]</span><br><span class="hint-desc">сохраняет/открывает файл с обнимашками за период</span></div>
+                <div class="hint-line"><span class="hint-cmd">экспорт день|неделя|месяц|год [дата]</span><br><span class="hint-desc">отчёт со всеми обнимашками за период</span></div>
+                <div class="hint-line"><span class="hint-cmd">экспорт год кратко [год]</span><br><span class="hint-desc">количество по месяцам без времени (0 пропускаются)</span></div>
+                <div class="hint-line"><span class="hint-cmd">экспорт &lt;месяц&gt; [год]</span><br><span class="hint-desc">все обнимашки за указанный месяц с временем</span></div>
                 <div class="hint-line" style="margin-top:5px; padding-top:5px; border-top:1px solid #33284a;"><span class="hint-desc"><b style="color:#c0a0d0;">Дата:</b> <code>2026-09-29</code>, <code>сегодня</code>/<code>вчера</code>/<code>завтра</code><br><b style="color:#c0a0d0;">Время:</b> <code>14:30</code> или <code>14:30:45</code></span></div>
             </div>
             <div class="dev-log" id="dev-log"><div class="log-line log-sys">Панель готова.</div></div>
             <div class="dev-input-row">
-                <input type="text" class="dev-input" id="dev-input" placeholder="экспорт день" autocomplete="off" autocapitalize="off" spellcheck="false">
+                <input type="text" class="dev-input" id="dev-input" placeholder="экспорт год кратко" autocomplete="off" autocapitalize="off" spellcheck="false">
                 <button class="dev-run" id="dev-run">RUN</button>
             </div>
         </div>
@@ -1074,7 +1076,35 @@
     }
     function dateKeyFromParts(p) { return p.y + '-' + String(p.m).padStart(2,'0') + '-' + String(p.d).padStart(2,'0'); }
 
-    // === СОХРАНЕНИЕ ФАЙЛА НА ТЕЛЕФОН ===
+    // === ЭКСПОРТ / СОХРАНЕНИЕ ФАЙЛА НА ТЕЛЕФОН ===
+    const RU_MONTH_NAMES = [
+        'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+        'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'
+    ];
+    const RU_MONTH_MAP = {
+        'янв': 0, 'январь': 0, 'января': 0, 'jan': 0, 'january': 0,
+        'фев': 1, 'февр': 1, 'февраль': 1, 'февраля': 1, 'feb': 1, 'february': 1,
+        'мар': 2, 'март': 2, 'марта': 2, 'mar': 2, 'march': 2,
+        'апр': 3, 'апрель': 3, 'апреля': 3, 'apr': 3, 'april': 3,
+        'май': 4, 'мая': 4, 'may': 4,
+        'июн': 5, 'июнь': 5, 'июня': 5, 'jun': 5, 'june': 5,
+        'июл': 6, 'июль': 6, 'июля': 6, 'jul': 6, 'july': 6,
+        'авг': 7, 'август': 7, 'августа': 7, 'aug': 7, 'august': 7,
+        'сен': 8, 'сент': 8, 'сентябрь': 8, 'сентября': 8, 'sep': 8, 'sept': 8, 'september': 8,
+        'окт': 9, 'октябрь': 9, 'октября': 9, 'oct': 9, 'october': 9,
+        'ноя': 10, 'ноябрь': 10, 'ноября': 10, 'nov': 10, 'november': 10,
+        'дек': 11, 'декабрь': 11, 'декабря': 11, 'dec': 11, 'december': 11
+    };
+
+    function parseMonthIndex(token) {
+        if (!token) return null;
+        const low = token.toLowerCase().replace(/ё/g, 'е').trim();
+        if (Object.prototype.hasOwnProperty.call(RU_MONTH_MAP, low)) {
+            return RU_MONTH_MAP[low];
+        }
+        return null;
+    }
+
     function parseExportAnchorDate(token) {
         if (!token) {
             const t = new Date();
@@ -1177,28 +1207,119 @@
         }
     });
 
-    async function cmdExport(periodRaw, dateToken) {
-        const pLow = (periodRaw || '').toLowerCase();
+    function collectHugsInRange(startMs, endMs) {
+        const matched = [];
+        for (const dateKey in history) {
+            const arr = history[dateKey];
+            if (!Array.isArray(arr)) continue;
+            for (const item of arr) {
+                if (typeof item.t === 'number' && item.t >= startMs && item.t <= endMs) {
+                    matched.push({ t: item.t, approx: !!item.approx });
+                }
+            }
+        }
+        matched.sort((a, b) => a.t - b.t);
+        return matched;
+    }
+
+    async function cmdExportYearBrief(yearToken) {
+        const now = new Date();
+        let targetYear = now.getFullYear();
+        if (yearToken) {
+            const ym = yearToken.match(/^(\d{4})$/);
+            if (!ym) {
+                devLogLine('❌ Неверный год: ' + yearToken, 'log-err');
+                return;
+            }
+            targetYear = parseInt(ym[1], 10);
+        }
+
+        const lines = [
+            `ОБНИМАШКИ — КРАТКО ЗА ${targetYear} ГОД`,
+            '----------------------------------------'
+        ];
+        let yearTotal = 0;
+        let nonZeroMonths = 0;
+
+        for (let m = 0; m < 12; m++) {
+            const startMs = toStartOfDay(new Date(targetYear, m, 1));
+            const endMs = toEndOfDay(new Date(targetYear, m + 1, 0));
+            const count = collectHugsInRange(startMs, endMs).length;
+            if (count === 0) continue;
+            nonZeroMonths++;
+            yearTotal += count;
+            lines.push(`${RU_MONTH_NAMES[m]}: ${count}`);
+        }
+
+        if (nonZeroMonths === 0) {
+            lines.push(`За ${targetYear} год обнимашек не зафиксировано.`);
+        } else {
+            lines.push('----------------------------------------');
+            lines.push(`Итого за ${targetYear} год: ${yearTotal}`);
+        }
+
+        const reportText = lines.join('\n');
+        const fileName = `hugs_year_${targetYear}_brief.txt`;
+        const saveRes = await saveFileToPhone(fileName, reportText);
+
+        if (saveRes.method === 'share') {
+            devLogLine(`✅ Открыто сохранение файла ${fileName} (итого: ${yearTotal})`, 'log-ok');
+        } else {
+            openExportModal(
+                fileName,
+                reportText,
+                '⚠️ Встроенный браузер Telegram обычно блокирует скачивание файлов напрямую. Нажмите «Сохранить файл» или «Копировать».'
+            );
+            devLogLine(`📄 Краткий отчёт за ${targetYear} год (${yearTotal} шт.) → ${fileName}`, 'log-ok');
+        }
+    }
+
+    async function cmdExport(periodRaw, dateToken, extraToken) {
+        const pLow = (periodRaw || '').toLowerCase().replace(/ё/g, 'е').trim();
+        const extraLow = (extraToken || '').toLowerCase().replace(/ё/g, 'е').trim();
+        const dateLow = (dateToken || '').toLowerCase().replace(/ё/g, 'е').trim();
+
+        // Поддержка «экспорт год кратко [год]» и «экспорт год [год] кратко»
+        if ((pLow === 'год' || pLow === 'year') && (dateLow === 'кратко' || dateLow === 'brief' || extraLow === 'кратко' || extraLow === 'brief')) {
+            const yr = (dateLow === 'кратко' || dateLow === 'brief') ? extraToken : dateToken;
+            await cmdExportYearBrief(yr);
+            return;
+        }
+
         let periodType = null;
         let anchorToken = dateToken || null;
+        let explicitMonthIdx = null;
 
         if (pLow === 'день' || pLow === 'day') periodType = 'day';
         else if (pLow === 'неделя' || pLow === 'week') periodType = 'week';
-        else if (pLow === 'месяц' || pLow === 'month') periodType = 'month';
-        else if (pLow === 'год' || pLow === 'year') periodType = 'year';
-        else if (parseExportAnchorDate(periodRaw)) {
-            periodType = 'day';
-            anchorToken = periodRaw;
+        else if (pLow === 'месяц' || pLow === 'month') {
+            periodType = 'month';
+            const mIdxFromArg = parseMonthIndex(dateToken);
+            if (mIdxFromArg !== null) {
+                explicitMonthIdx = mIdxFromArg;
+                anchorToken = extraToken || null;
+            }
+        } else if (pLow === 'год' || pLow === 'year') periodType = 'year';
+        else {
+            const mIdx = parseMonthIndex(periodRaw);
+            if (mIdx !== null) {
+                periodType = 'month';
+                explicitMonthIdx = mIdx;
+                anchorToken = dateToken || null;
+            } else if (parseExportAnchorDate(periodRaw)) {
+                periodType = 'day';
+                anchorToken = periodRaw;
+            }
         }
 
         if (!periodType) {
-            devLogLine('❌ Укажите период: день, неделя, месяц или год (например: экспорт месяц)', 'log-err');
+            devLogLine('❌ Укажите период: день, неделя, месяц, год или название месяца', 'log-err');
             return;
         }
 
         const anchorDate = parseExportAnchorDate(anchorToken);
         if (!anchorDate) {
-            devLogLine('❌ Неверная дата для экспорта: ' + anchorToken, 'log-err');
+            devLogLine('❌ Неверная дата/год для экспорта: ' + anchorToken, 'log-err');
             return;
         }
 
@@ -1221,11 +1342,12 @@
             periodLabel = `Неделя (${formatDateHuman(mon)} — ${formatDateHuman(sun)})`;
             fileTag = `week_${kMon}`;
         } else if (periodType === 'month') {
-            const y = anchorDate.getFullYear(), m = anchorDate.getMonth();
+            const y = anchorDate.getFullYear();
+            const m = explicitMonthIdx !== null ? explicitMonthIdx : anchorDate.getMonth();
             startMs = toStartOfDay(new Date(y, m, 1));
             endMs = toEndOfDay(new Date(y, m + 1, 0));
             const mm = String(m + 1).padStart(2, '0');
-            periodLabel = `Месяц (${mm}.${y})`;
+            periodLabel = `Месяц (${RU_MONTH_NAMES[m]} ${y})`;
             fileTag = `month_${y}-${mm}`;
         } else if (periodType === 'year') {
             const y = anchorDate.getFullYear();
@@ -1235,17 +1357,7 @@
             fileTag = `year_${y}`;
         }
 
-        const matched = [];
-        for (const dateKey in history) {
-            const arr = history[dateKey];
-            if (!Array.isArray(arr)) continue;
-            for (const item of arr) {
-                if (typeof item.t === 'number' && item.t >= startMs && item.t <= endMs) {
-                    matched.push({ t: item.t, approx: !!item.approx });
-                }
-            }
-        }
-        matched.sort((a, b) => a.t - b.t);
+        const matched = collectHugsInRange(startMs, endMs);
 
         const lines = [
             'ОБНИМАШКИ — ПОЛНЫЙ ОТЧЁТ',
@@ -1275,7 +1387,7 @@
                 reportText,
                 '⚠️ Встроенный браузер Telegram обычно блокирует скачивание файлов напрямую. Нажмите «Сохранить файл» или «Копировать».'
             );
-            devLogLine(`⚠️ WebView мог не скачать ${fileName} в файлы — открыто окно отчёта (${matched.length} шт.)`, 'log-info');
+            devLogLine(`📄 Отчёт готов (${matched.length} шт., ${periodLabel}) → ${fileName}`, 'log-ok');
         }
     }
 
@@ -1334,8 +1446,8 @@
         if (m) { cmdCounter(m[1]); return; }
         m = cmd.match(/^([+-])\s*обнимашка\s+(\S+)(?:\s+(\S+))?\s*$/i);
         if (m) { cmdHug(m[1], m[2], m[3] || null); return; }
-        m = cmd.match(/^(?:экспорт|скачать|выгрузка|export)(?:\s+(\S+))?(?:\s+(\S+))?\s*$/i);
-        if (m) { cmdExport(m[1] || 'день', m[2] || null); return; }
+        m = cmd.match(/^(?:экспорт|скачать|выгрузка|export)(?:\s+(\S+))?(?:\s+(\S+))?(?:\s+(\S+))?\s*$/i);
+        if (m) { cmdExport(m[1] || 'день', m[2] || null, m[3] || null); return; }
         devLogLine('❌ Неизвестная команда.', 'log-err');
     }
     function openDevPanel() {
