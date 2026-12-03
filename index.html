@@ -182,11 +182,12 @@
                 <div class="hint-line"><span class="hint-cmd">экспорт день|неделя|месяц|год [дата]</span><br><span class="hint-desc">отчёт со всеми обнимашками за период</span></div>
                 <div class="hint-line"><span class="hint-cmd">экспорт год кратко [год]</span><br><span class="hint-desc">количество по месяцам без времени (0 пропускаются)</span></div>
                 <div class="hint-line"><span class="hint-cmd">экспорт &lt;месяц&gt; [год]</span><br><span class="hint-desc">все обнимашки за указанный месяц с временем</span></div>
+                <div class="hint-line"><span class="hint-cmd">экспорт за всё время</span><br><span class="hint-desc">список всех месяцев за все годы с количеством</span></div>
                 <div class="hint-line" style="margin-top:5px; padding-top:5px; border-top:1px solid #33284a;"><span class="hint-desc"><b style="color:#c0a0d0;">Дата:</b> <code>2026-09-29</code>, <code>сегодня</code>/<code>вчера</code>/<code>завтра</code><br><b style="color:#c0a0d0;">Время:</b> <code>14:30</code> или <code>14:30:45</code></span></div>
             </div>
             <div class="dev-log" id="dev-log"><div class="log-line log-sys">Панель готова.</div></div>
             <div class="dev-input-row">
-                <input type="text" class="dev-input" id="dev-input" placeholder="экспорт год кратко" autocomplete="off" autocapitalize="off" spellcheck="false">
+                <input type="text" class="dev-input" id="dev-input" placeholder="экспорт за всё время" autocomplete="off" autocapitalize="off" spellcheck="false">
                 <button class="dev-run" id="dev-run">RUN</button>
             </div>
         </div>
@@ -1222,6 +1223,63 @@
         return matched;
     }
 
+    async function cmdExportAllTimeMonths() {
+        const monthCounts = new Map();
+        let totalCount = 0;
+
+        for (const dateKey in history) {
+            const arr = history[dateKey];
+            if (!Array.isArray(arr)) continue;
+            for (const item of arr) {
+                if (typeof item.t !== 'number') continue;
+                const dt = new Date(item.t);
+                const y = dt.getFullYear();
+                const m = dt.getMonth();
+                const ymKey = `${y}-${String(m + 1).padStart(2, '0')}`;
+                if (!monthCounts.has(ymKey)) {
+                    monthCounts.set(ymKey, { y, m, count: 0 });
+                }
+                monthCounts.get(ymKey).count++;
+                totalCount++;
+            }
+        }
+
+        const sortedMonths = Array.from(monthCounts.values())
+            .filter(entry => entry.count > 0)
+            .sort((a, b) => (a.y !== b.y ? a.y - b.y : a.m - b.m));
+
+        const lines = [
+            'ОБНИМАШКИ — ЗА ВСЁ ВРЕМЯ (ПО МЕСЯЦАМ)',
+            '----------------------------------------'
+        ];
+
+        if (sortedMonths.length === 0) {
+            lines.push('Обнимашек за всё время не зафиксировано.');
+        } else {
+            for (const entry of sortedMonths) {
+                lines.push(`${RU_MONTH_NAMES[entry.m]} ${entry.y}: ${entry.count}`);
+            }
+            lines.push('----------------------------------------');
+            lines.push(`Всего месяцев с обнимашками: ${sortedMonths.length}`);
+            lines.push(`Итого за всё время: ${totalCount}`);
+        }
+
+        const reportText = lines.join('\n');
+        const fileName = 'hugs_all_time_months.txt';
+        const saveRes = await saveFileToPhone(fileName, reportText);
+
+        if (saveRes.method === 'share') {
+            devLogLine(`✅ Открыто сохранение файла ${fileName} (месяцев: ${sortedMonths.length}, итого: ${totalCount})`, 'log-ok');
+        } else {
+            openExportModal(
+                fileName,
+                reportText,
+                '⚠️ Встроенный браузер Telegram обычно блокирует скачивание файлов напрямую. Нажмите «Сохранить файл» или «Копировать».'
+            );
+            devLogLine(`📄 Отчёт за всё время (${sortedMonths.length} мес., ${totalCount} шт.) → ${fileName}`, 'log-ok');
+        }
+    }
+
     async function cmdExportYearBrief(yearToken) {
         const now = new Date();
         let targetYear = now.getFullYear();
@@ -1313,7 +1371,7 @@
         }
 
         if (!periodType) {
-            devLogLine('❌ Укажите период: день, неделя, месяц, год или название месяца', 'log-err');
+            devLogLine('❌ Укажите период: день, неделя, месяц, год, название месяца или «за всё время»', 'log-err');
             return;
         }
 
@@ -1446,6 +1504,11 @@
         if (m) { cmdCounter(m[1]); return; }
         m = cmd.match(/^([+-])\s*обнимашка\s+(\S+)(?:\s+(\S+))?\s*$/i);
         if (m) { cmdHug(m[1], m[2], m[3] || null); return; }
+        const normExport = cmd.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+        if (/^(?:экспорт|скачать|выгрузка|export)\s+(?:за\s+)?все\s+время$/.test(normExport)) {
+            cmdExportAllTimeMonths();
+            return;
+        }
         m = cmd.match(/^(?:экспорт|скачать|выгрузка|export)(?:\s+(\S+))?(?:\s+(\S+))?(?:\s+(\S+))?\s*$/i);
         if (m) { cmdExport(m[1] || 'день', m[2] || null, m[3] || null); return; }
         devLogLine('❌ Неизвестная команда.', 'log-err');
