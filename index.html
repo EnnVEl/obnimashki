@@ -51,7 +51,7 @@
         .dev-log .log-info { color: #a0b8e0; }
         .dev-log .log-sys { color: #8878a0; font-style: italic; }
         .dev-input-row { display: flex; gap: 6px; }
-        .dev-input { flex: 1; background: #241a30; border: 1px solid #3a2a4a; border-radius: 10px; padding: 9px 11px; color: #e8e0f0; font-size: 12px; font-family: inherit; outline: none; user-select: text; -webkit-user-select: text; }
+        .dev-input { flex: 1; background: #241a30; border: 1px solid #3a2a4a; border-radius: 10px; padding: 9px 11px; color: #e8e0f0; font-size: 12px; font-family: inherit; outline: none; user-select: text; -webkit-user-select: text; min-height: 38px; max-height: 96px; overflow-y: auto; resize: none; line-height: 1.35; }
         .dev-input:focus { border-color: #8a6ab0; }
         .dev-run { background: #6a4a8a; border: none; border-radius: 10px; color: #fff; font-weight: 700; font-size: 12px; padding: 0 16px; cursor: pointer; transition: 0.15s; }
         .dev-run:hover { background: #7c5a9e; }
@@ -195,15 +195,13 @@
                 <div class="hint-line"><span class="hint-cmd">Счётчик +5</span> / <span class="hint-cmd">Счётчик -3</span><br><span class="hint-desc">меняет ТОЛЬКО число счётчика.</span></div>
                 <div class="hint-line"><span class="hint-cmd">+ обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">добавляет реальную обнимашку</span></div>
                 <div class="hint-line"><span class="hint-cmd">- обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">удаляет ближайшую обнимашку</span></div>
-                <div class="hint-line"><span class="hint-cmd">экспорт день|неделя|месяц|год [дата]</span><br><span class="hint-desc">отчёт со всеми обнимашками за период</span></div>
-                <div class="hint-line"><span class="hint-cmd">экспорт год кратко [год]</span><br><span class="hint-desc">количество по месяцам без времени (0 пропускаются)</span></div>
-                <div class="hint-line"><span class="hint-cmd">экспорт &lt;месяц&gt; [год]</span><br><span class="hint-desc">все обнимашки за указанный месяц с временем</span></div>
-                <div class="hint-line"><span class="hint-cmd">экспорт за всё время</span><br><span class="hint-desc">список всех месяцев за все годы с количеством</span></div>
+                <div class="hint-line"><span class="hint-cmd">экспорт / вывод [период] [дата]</span><br><span class="hint-desc">день|неделя|месяц|год|&lt;месяц&gt;|за всё время|год кратко</span></div>
+                <div class="hint-line"><span class="hint-cmd">импорт / ввод &lt;текст отчёта&gt;</span><br><span class="hint-desc">добавляет обнимашки из скопированного отчёта</span></div>
                 <div class="hint-line" style="margin-top:5px; padding-top:5px; border-top:1px solid #33284a;"><span class="hint-desc"><b style="color:#c0a0d0;">Дата:</b> <code>2026-09-29</code>, <code>сегодня</code>/<code>вчера</code>/<code>завтра</code><br><b style="color:#c0a0d0;">Время:</b> <code>14:30</code> или <code>14:30:45</code></span></div>
             </div>
             <div class="dev-log" id="dev-log"><div class="log-line log-sys">Панель готова.</div></div>
             <div class="dev-input-row">
-                <input type="text" class="dev-input" id="dev-input" placeholder="экспорт за всё время" autocomplete="off" autocapitalize="off" spellcheck="false">
+                <textarea class="dev-input" id="dev-input" rows="1" placeholder="импорт ОБНИМАШКИ — ПОЛНЫЙ ОТЧЁТ..." autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
                 <button class="dev-run" id="dev-run">RUN</button>
             </div>
         </div>
@@ -226,7 +224,7 @@
         <div class="modal" id="settings-modal">
             <div class="modal-header-bar">
                 <h2>Настройки</h2>
-                <span class="modal-version">v1.1.0</span>
+                <span class="modal-version">v1.2.0</span>
                 <button class="modal-close-btn" id="close-settings">✕</button>
             </div>
             <div class="setting-group">
@@ -366,7 +364,7 @@
     const K_SYNC_META = K('sync_meta');
     const LS_IMAGES = K('images');
 
-    const VERSION = 13;
+    const VERSION = 14;
     const CLOUD_LIMIT = 3400;
     const SYNC_INTERVAL = 1200;
 
@@ -1329,7 +1327,7 @@
     }
     function dateKeyFromParts(p) { return p.y + '-' + String(p.m).padStart(2,'0') + '-' + String(p.d).padStart(2,'0'); }
 
-    // === ЭКСПОРТ / СОХРАНЕНИЕ ФАЙЛА НА ТЕЛЕФОН ===
+    // === ЭКСПОРТ / ИМПОРТ / СОХРАНЕНИЕ ФАЙЛА НА ТЕЛЕФОН ===
     const RU_MONTH_NAMES = [
         'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
         'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'
@@ -1473,6 +1471,58 @@
         }
         matched.sort((a, b) => a.t - b.t);
         return matched;
+    }
+
+    function cmdImportReport(rawPayload) {
+        const payload = (rawPayload || '').trim();
+        if (!payload) {
+            devLogLine('❌ Вставьте текст отчёта после команды импорт / ввод.', 'log-err');
+            return;
+        }
+        const lineRegex = /(?:^|\r?\n)\s*(?:\d+\.\s*)?(\d{1,2})\.(\d{1,2})\.(\d{4})\s+в\s+(\d{1,2}):(\d{2})(?::(\d{2}))?([^\r\n]*)/g;
+        const parsed = [];
+        let match;
+        while ((match = lineRegex.exec(payload)) !== null) {
+            const day = parseInt(match[1], 10);
+            const month = parseInt(match[2], 10);
+            const year = parseInt(match[3], 10);
+            const hour = parseInt(match[4], 10);
+            const minute = parseInt(match[5], 10);
+            const second = match[6] ? parseInt(match[6], 10) : 0;
+            const tail = match[7] || '';
+            if (month < 1 || month > 12 || day < 1 || day > 31) continue;
+            if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) continue;
+            const dt = new Date(year, month - 1, day, hour, minute, second, 0);
+            if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) continue;
+            const key = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+            const approx = /\(~\)/.test(tail);
+            parsed.push({ key, t: dt.getTime(), approx });
+        }
+
+        if (parsed.length === 0) {
+            devLogLine('❌ Не найдено записей вида «1. 04.12.2026 в 17:09:00».', 'log-err');
+            return;
+        }
+
+        const before = hugCount;
+        const tz = getTzOffsetMinutes();
+        const touchedDays = new Set();
+        for (const entry of parsed) {
+            if (!history[entry.key]) history[entry.key] = [];
+            const rec = entry.approx ? { t: entry.t, h: tz, approx: true } : { t: entry.t, h: tz };
+            history[entry.key].push(rec);
+            touchedDays.add(entry.key);
+        }
+        updateCounter();
+        markLocalChange();
+        if (hugCount > before && hugCount > 0 && Math.floor(hugCount / 100) > Math.floor(before / 100)) {
+            launchFireworksShow();
+        }
+        if (calendarOverlay.classList.contains('open')) {
+            renderCalendar(currentYear, currentMonth);
+            if (selectedDate && touchedDays.has(selectedDate)) showDayInfo(selectedDate);
+        }
+        devLogLine(`✅ Импортировано обнимашек: ${parsed.length} (дней: ${touchedDays.size}, счётчик: ${before} → ${hugCount}).`, 'log-ok');
     }
 
     async function cmdExportAllTimeMonths() {
@@ -1747,20 +1797,29 @@
         }
         if (calendarOverlay.classList.contains('open')) renderCalendar(currentYear, currentMonth);
     }
+    function autoResizeDevInput() {
+        devInput.style.height = 'auto';
+        const nextH = Math.min(96, Math.max(38, devInput.scrollHeight));
+        devInput.style.height = nextH + 'px';
+    }
     function runDevCommand(raw) {
         const cmd = (raw || '').trim();
         if (!cmd) return;
-        devLogLine('> ' + cmd, 'log-sys');
+        const preview = cmd.length > 60 ? cmd.slice(0, 60).replace(/\s+/g, ' ') + '…' : cmd.replace(/\s+/g, ' ');
+        devLogLine('> ' + preview, 'log-sys');
         let m = cmd.match(/^(?:счётчик|счетчик|counter)\s*([+-]?\d+)\s*$/i);
         if (m) { cmdCounter(m[1]); return; }
         m = cmd.match(/^([+-])\s*обнимашка\s+(\S+)(?:\s+(\S+))?\s*$/i);
         if (m) { cmdHug(m[1], m[2], m[3] || null); return; }
-        const normExport = cmd.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
-        if (/^(?:экспорт|скачать|выгрузка|export)\s+(?:за\s+)?все\s+время$/.test(normExport)) {
+        m = cmd.match(/^(?:импорт|ввод|import)(?:[\s:]+|$)([\s\S]*)$/i);
+        if (m) { cmdImportReport(m[1]); return; }
+        const firstLine = cmd.split(/\r?\n/)[0].trim();
+        const normExport = firstLine.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+        if (/^(?:экспорт|вывод|скачать|выгрузка|export)\s+(?:за\s+)?все\s+время$/.test(normExport)) {
             cmdExportAllTimeMonths();
             return;
         }
-        m = cmd.match(/^(?:экспорт|скачать|выгрузка|export)(?:\s+(\S+))?(?:\s+(\S+))?(?:\s+(\S+))?\s*$/i);
+        m = firstLine.match(/^(?:экспорт|вывод|скачать|выгрузка|export)(?:\s+(\S+))?(?:\s+(\S+))?(?:\s+(\S+))?\s*$/i);
         if (m) { cmdExport(m[1] || 'день', m[2] || null, m[3] || null); return; }
         devLogLine('❌ Неизвестная команда.', 'log-err');
     }
@@ -1771,6 +1830,7 @@
             if (u && u.username) devUserLabel.textContent = '@' + u.username;
             else devUserLabel.textContent = '(local)';
         } catch (e) { devUserLabel.textContent = ''; }
+        autoResizeDevInput();
         setTimeout(() => devInput.focus(), 100);
     }
     function closeDevPanel() { devOverlay.classList.remove('open'); devInput.blur(); }
@@ -1778,14 +1838,17 @@
     devBtn.addEventListener('click', openDevPanel);
     devClose.addEventListener('click', closeDevPanel);
     devOverlay.addEventListener('click', function(e) { if (e.target === this) closeDevPanel(); });
+    devInput.addEventListener('input', autoResizeDevInput);
     devRun.addEventListener('click', function() {
         const v = devInput.value; devInput.value = '';
+        autoResizeDevInput();
         runDevCommand(v);
     });
     devInput.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') {
+        if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             const v = devInput.value; devInput.value = '';
+            autoResizeDevInput();
             runDevCommand(v);
         }
     });
