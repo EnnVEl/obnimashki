@@ -195,7 +195,7 @@
                 <div class="hint-line"><span class="hint-cmd">+ обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">добавляет реальную обнимашку</span></div>
                 <div class="hint-line"><span class="hint-cmd">- обнимашка 2026-09-29 14:30:45</span><br><span class="hint-desc">удаляет ближайшую обнимашку</span></div>
                 <div class="hint-line"><span class="hint-cmd">экспорт / вывод [период] [дата]</span><br><span class="hint-desc">день|неделя|месяц|год|&lt;месяц&gt;|за всё время|год кратко</span></div>
-                <div class="hint-line"><span class="hint-cmd">импорт / ввод &lt;текст отчёта&gt;</span><br><span class="hint-desc">добавляет новые обнимашки из отчёта (дубли пропускаются)</span></div>
+                <div class="hint-line"><span class="hint-cmd">импорт / ввод &lt;текст отчёта&gt;</span><br><span class="hint-desc">добавляет обнимашки из отчёта (повторный импорт пропускает уже имеющиеся)</span></div>
                 <div class="hint-line" style="margin-top:5px; padding-top:5px; border-top:1px solid #33284a;"><span class="hint-desc"><b style="color:#c0a0d0;">Дата:</b> <code>2026-09-29</code>, <code>сегодня</code>/<code>вчера</code>/<code>завтра</code><br><b style="color:#c0a0d0;">Время:</b> <code>14:30</code> или <code>14:30:45</code></span></div>
             </div>
             <div class="dev-log" id="dev-log"><div class="log-line log-sys">Панель готова.</div></div>
@@ -1495,13 +1495,15 @@
             return;
         }
 
-        const existingSignatures = new Set();
+        // Фиксируем только те обнимашки, которые уже были в календаре до этого импорта.
+        // Повторы внутри одного и того же импорта засчитываются, а при повторном импорте пропускаются.
+        const calendarSignatures = new Set();
         for (const dateKey in history) {
             const arr = history[dateKey];
             if (!Array.isArray(arr)) continue;
             for (const item of arr) {
                 if (typeof item.t === 'number') {
-                    existingSignatures.add(getDayTimeSecondKey(dateKey, item.t));
+                    calendarSignatures.add(getDayTimeSecondKey(dateKey, item.t));
                 }
             }
         }
@@ -1514,11 +1516,10 @@
 
         for (const entry of parsed) {
             const sig = getDayTimeSecondKey(entry.key, entry.t);
-            if (existingSignatures.has(sig)) {
+            if (calendarSignatures.has(sig)) {
                 skippedCount++;
                 continue;
             }
-            existingSignatures.add(sig);
             if (!history[entry.key]) history[entry.key] = [];
             const rec = entry.approx ? { t: entry.t, h: tz, approx: true } : { t: entry.t, h: tz };
             history[entry.key].push(rec);
@@ -1539,7 +1540,7 @@
         }
 
         devLogLine(
-            `✅ Импорт завершён: добавлено ${addedCount}, пропущено дублей ${skippedCount} (счётчик: ${before} → ${hugCount}).`,
+            `✅ Импорт завершён: добавлено ${addedCount}, пропущено уже имеющихся в календаре ${skippedCount} (счётчик: ${before} → ${hugCount}).`,
             addedCount > 0 ? 'log-ok' : 'log-info'
         );
     }
