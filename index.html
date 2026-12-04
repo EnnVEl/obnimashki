@@ -330,19 +330,7 @@
 <script>
 (function(){
     const DEV_USERNAMES = ['enn_vel', 'kirka5466'];
-    function checkDevAccess() {
-        try {
-            const u = window.Telegram?.WebApp?.initDataUnsafe?.user;
-            if (u && u.username && DEV_USERNAMES.includes(u.username.toLowerCase())) return u.username;
-        } catch (e) {}
-        try {
-            const params = new URLSearchParams(location.search);
-            const p = (params.get('dev') || '').toLowerCase();
-            if (DEV_USERNAMES.includes(p)) return params.get('dev');
-        } catch (e) {}
-        try { if (localStorage.getItem('dev_mode') === '1') return '(local)'; } catch (e) {}
-        return null;
-    }
+    const ONCE_DEV_USERNAMES = ['enn_vel20'];
 
     const tg = window.Telegram?.WebApp;
     const hasCloudStorage = !!(tg && tg.CloudStorage);
@@ -362,7 +350,60 @@
     const K_HISTORY_CHUNK = (i) => K('history_' + i);
     const K_COUNTER_OFFSET = K('counter_offset');
     const K_SYNC_META = K('sync_meta');
+    const K_DEV_ONCE_USED = K('dev_once_used');
     const LS_IMAGES = K('images');
+
+    let onceDevUsed = false;
+
+    function getCurrentUsernameLower() {
+        try {
+            const u = window.Telegram?.WebApp?.initDataUnsafe?.user;
+            if (u && u.username) return String(u.username).toLowerCase();
+        } catch (e) {}
+        return '';
+    }
+
+    function checkDevAccess() {
+        const uname = getCurrentUsernameLower();
+        if (uname && DEV_USERNAMES.includes(uname)) return uname;
+        if (uname && ONCE_DEV_USERNAMES.includes(uname) && !onceDevUsed) return uname;
+        try {
+            const params = new URLSearchParams(location.search);
+            const p = (params.get('dev') || '').toLowerCase();
+            if (DEV_USERNAMES.includes(p)) return p;
+            if (ONCE_DEV_USERNAMES.includes(p) && !onceDevUsed) return p;
+        } catch (e) {}
+        try { if (localStorage.getItem('dev_mode') === '1') return '(local)'; } catch (e) {}
+        return null;
+    }
+
+    function isOnceDevUserActive() {
+        const uname = getCurrentUsernameLower();
+        if (uname && ONCE_DEV_USERNAMES.includes(uname)) return true;
+        try {
+            const p = (new URLSearchParams(location.search).get('dev') || '').toLowerCase();
+            if (ONCE_DEV_USERNAMES.includes(p)) return true;
+        } catch (e) {}
+        return false;
+    }
+
+    function refreshDevAccessUI() {
+        if (checkDevAccess()) devBtn.classList.add('show');
+        else {
+            devBtn.classList.remove('show');
+            if (devOverlay.classList.contains('open')) closeDevPanel();
+        }
+    }
+
+    async function consumeOnceDevAccess() {
+        if (!isOnceDevUserActive() || onceDevUsed) return;
+        onceDevUsed = true;
+        try { localStorage.setItem(K_DEV_ONCE_USED, '1'); } catch (e) {}
+        if (hasCloudStorage) {
+            try { await cloudSet(K_DEV_ONCE_USED, '1'); } catch (e) {}
+        }
+        refreshDevAccessUI();
+    }
 
     const VERSION = 14;
     const CLOUD_LIMIT = 3400;
@@ -677,6 +718,9 @@
         try { localStorage.setItem(K_SETTINGS, JSON.stringify(snapshotSettingsObj())); } catch (e) {}
         try { localStorage.setItem(LS_IMAGES, JSON.stringify(images)); }
         catch (e) { try { localStorage.removeItem(LS_IMAGES); } catch (e2) {} }
+        if (onceDevUsed) {
+            try { localStorage.setItem(K_DEV_ONCE_USED, '1'); } catch (e) {}
+        }
 
         const serialized = serializeHistory();
         const chunks = splitHistoryIntoChunks(serialized);
@@ -695,6 +739,7 @@
             lastModified: localSyncMeta.lastModified,
             counterOffset: counterOffset,
             savedTzOffset: savedTzOffset,
+            onceDevUsed: onceDevUsed,
             settings: snapshotSettingsObj(),
             history: deserializeHistory(serializeHistory()),
         };
@@ -715,6 +760,7 @@
                     [K_COUNTER_OFFSET, String(snapshot.counterOffset)],
                     ...chunks.map((chunk, i) => [K_HISTORY_CHUNK(i), JSON.stringify(chunk)]),
                 ];
+                if (snapshot.onceDevUsed) dataEntries.push([K_DEV_ONCE_USED, '1']);
                 for (const [k, v] of dataEntries) await cloudSet(k, v);
                 try {
                     const allKeys = await cloudGetAllKeys();
@@ -739,6 +785,9 @@
         const metaStr = localStorage.getItem(K_HISTORY_META);
         const offsetStr = localStorage.getItem(K_COUNTER_OFFSET);
         const syncMetaStr = localStorage.getItem(K_SYNC_META);
+        try {
+            if (localStorage.getItem(K_DEV_ONCE_USED) === '1') onceDevUsed = true;
+        } catch (e) {}
         if (settingsStr) {
             try {
                 const s = JSON.parse(settingsStr);
@@ -798,9 +847,10 @@
     }
 
     async function fetchCloudFull() {
-        const [settingsStr, metaStr, offsetStr, syncMetaStr] = await Promise.all([
+        const [settingsStr, metaStr, offsetStr, syncMetaStr, onceFlagStr] = await Promise.all([
             cloudGet(K_SETTINGS), cloudGet(K_HISTORY_META),
             cloudGet(K_COUNTER_OFFSET), cloudGet(K_SYNC_META),
+            cloudGet(K_DEV_ONCE_USED),
         ]);
         let settingsObj = null;
         if (settingsStr) { try { settingsObj = JSON.parse(settingsStr); } catch (e) {} }
@@ -831,6 +881,7 @@
         return {
             settings: settingsObj, meta: metaObj, syncMeta: syncMetaObj,
             history: cloudHistory, offset: offsetNum,
+            onceUsed: onceFlagStr === '1',
             hasAnyData: !!(settingsStr || metaStr || offsetStr !== null),
         };
     }
@@ -838,6 +889,11 @@
     function applyCloudToMemory(cloudData) {
         history = cloudData.history;
         counterOffset = cloudData.offset;
+        if (cloudData.onceUsed) {
+            onceDevUsed = true;
+            try { localStorage.setItem(K_DEV_ONCE_USED, '1'); } catch (e) {}
+            refreshDevAccessUI();
+        }
         if (cloudData.settings) {
             settings = {
                 bgColor: cloudData.settings.bgColor || settings.bgColor,
@@ -1025,8 +1081,8 @@
             });
 
             downBtn.addEventListener('click', () => {
-                const arr = isBg ? settings.bgGradient : settings.btnGradient;
                 if (idx >= arr.length - 1) return;
+                const arr = isBg ? settings.bgGradient : settings.btnGradient;
                 const tmp = arr[idx + 1];
                 arr[idx + 1] = arr[idx];
                 arr[idx] = tmp;
@@ -1077,7 +1133,7 @@
         try {
             const cloudData = await fetchCloudFull();
             const cloudSyncMeta = cloudData.syncMeta;
-            if (cloudData.hasAnyData) {
+            if (cloudData.hasAnyData || cloudData.onceUsed) {
                 applyCloudToMemory(cloudData);
                 localSyncMeta = {
                     revision: cloudSyncMeta && typeof cloudSyncMeta.revision === 'number'
@@ -1088,7 +1144,7 @@
                 saveToLocalStorageImmediate();
                 applyAllSettings();
                 if (calendarOverlay.classList.contains('open')) renderCalendar(currentYear, currentMonth);
-            } else if (localSyncMeta.revision > 0) {
+            } else if (localSyncMeta.revision > 0 || onceDevUsed) {
                 await pushToCloudNow();
             }
             setSyncDot('done');
@@ -1104,9 +1160,17 @@
         if (syncInFlight) return;
         syncInFlight = true;
         try {
+            if (isOnceDevUserActive() && !onceDevUsed) {
+                const flag = await cloudGet(K_DEV_ONCE_USED);
+                if (flag === '1') {
+                    onceDevUsed = true;
+                    try { localStorage.setItem(K_DEV_ONCE_USED, '1'); } catch (e) {}
+                    refreshDevAccessUI();
+                }
+            }
             const cloudSyncMeta = await fetchCloudSyncMeta();
             if (!cloudSyncMeta) {
-                if (localSyncMeta.revision > 0) await pushToCloudNow();
+                if (localSyncMeta.revision > 0 || onceDevUsed) await pushToCloudNow();
                 return;
             }
             const cloudRev = typeof cloudSyncMeta.revision === 'number' ? cloudSyncMeta.revision : 1;
@@ -1123,7 +1187,7 @@
                 if (calendarOverlay.classList.contains('open')) renderCalendar(currentYear, currentMonth);
             } else if (force && (localRev === 0 || localModified === 0)) {
                 const cloudData = await fetchCloudFull();
-                if (cloudData.hasAnyData) {
+                if (cloudData.hasAnyData || cloudData.onceUsed) {
                     applyCloudToMemory(cloudData);
                     localSyncMeta = { revision: cloudRev, lastModified: cloudModified };
                     saveToLocalStorageImmediate();
@@ -1477,7 +1541,7 @@
         const payload = (rawPayload || '').trim();
         if (!payload) {
             devLogLine('❌ Вставьте текст отчёта после команды импорт / ввод.', 'log-err');
-            return;
+            return { ok: false };
         }
         const lineRegex = /(?:^|\r?\n)\s*(?:\d+\.\s*)?(\d{1,2})\.(\d{1,2})\.(\d{4})\s+в\s+(\d{1,2}):(\d{2})(?::(\d{2}))?([^\r\n]*)/g;
         const parsed = [];
@@ -1501,7 +1565,7 @@
 
         if (parsed.length === 0) {
             devLogLine('❌ Не найдено записей вида «1. 04.12.2026 в 17:09:00».', 'log-err');
-            return;
+            return { ok: false };
         }
 
         const before = hugCount;
@@ -1523,6 +1587,7 @@
             if (selectedDate && touchedDays.has(selectedDate)) showDayInfo(selectedDate);
         }
         devLogLine(`✅ Импортировано обнимашек: ${parsed.length} (дней: ${touchedDays.size}, счётчик: ${before} → ${hugCount}).`, 'log-ok');
+        return { ok: true };
     }
 
     async function cmdExportAllTimeMonths() {
@@ -1580,6 +1645,7 @@
             );
             devLogLine(`📄 Отчёт за всё время (${sortedMonths.length} мес., ${totalCount} шт.) → ${fileName}`, 'log-ok');
         }
+        return { ok: true };
     }
 
     async function cmdExportYearBrief(yearToken) {
@@ -1589,7 +1655,7 @@
             const ym = yearToken.match(/^(\d{4})$/);
             if (!ym) {
                 devLogLine('❌ Неверный год: ' + yearToken, 'log-err');
-                return;
+                return { ok: false };
             }
             targetYear = parseInt(ym[1], 10);
         }
@@ -1632,6 +1698,7 @@
             );
             devLogLine(`📄 Краткий отчёт за ${targetYear} год (${yearTotal} шт.) → ${fileName}`, 'log-ok');
         }
+        return { ok: true };
     }
 
     async function cmdExport(periodRaw, dateToken, extraToken) {
@@ -1641,8 +1708,7 @@
 
         if ((pLow === 'год' || pLow === 'year') && (dateLow === 'кратко' || dateLow === 'brief' || extraLow === 'кратко' || extraLow === 'brief')) {
             const yr = (dateLow === 'кратко' || dateLow === 'brief') ? extraToken : dateToken;
-            await cmdExportYearBrief(yr);
-            return;
+            return await cmdExportYearBrief(yr);
         }
 
         let periodType = null;
@@ -1673,13 +1739,13 @@
 
         if (!periodType) {
             devLogLine('❌ Укажите период: день, неделя, месяц, год, название месяца или «за всё время»', 'log-err');
-            return;
+            return { ok: false };
         }
 
         const anchorDate = parseExportAnchorDate(anchorToken);
         if (!anchorDate) {
             devLogLine('❌ Неверная дата/год для экспорта: ' + anchorToken, 'log-err');
-            return;
+            return { ok: false };
         }
 
         let startMs = 0, endMs = 0, periodLabel = '', fileTag = '';
@@ -1748,12 +1814,13 @@
             );
             devLogLine(`📄 Отчёт готов (${matched.length} шт., ${periodLabel}) → ${fileName}`, 'log-ok');
         }
+        return { ok: true };
     }
 
     function cmdCounter(amountStr) {
         const amount = parseInt(amountStr, 10);
-        if (isNaN(amount)) { devLogLine('❌ Неверное число: ' + amountStr, 'log-err'); return; }
-        if (amount === 0) { devLogLine('ℹ️ Счётчик не изменён (0).', 'log-info'); return; }
+        if (isNaN(amount)) { devLogLine('❌ Неверное число: ' + amountStr, 'log-err'); return { ok: false }; }
+        if (amount === 0) { devLogLine('ℹ️ Счётчик не изменён (0).', 'log-info'); return { ok: false }; }
         const before = hugCount;
         counterOffset += amount;
         const newCount = calcHugCount();
@@ -1762,12 +1829,13 @@
         markLocalChange();
         if (hugCount !== before && hugCount > 0 && hugCount % 100 === 0) launchFireworksShow();
         devLogLine(`✅ Счётчик: ${before} → ${hugCount} (${amount > 0 ? '+' : ''}${amount}).`, 'log-ok');
+        return { ok: true };
     }
     function cmdHug(sign, dateStr, timeStr) {
         const dp = parseDevDate(dateStr);
-        if (!dp) { devLogLine('❌ Неверная дата: ' + dateStr, 'log-err'); return; }
+        if (!dp) { devLogLine('❌ Неверная дата: ' + dateStr, 'log-err'); return { ok: false }; }
         const tp = parseDevTime(timeStr);
-        if (!tp) { devLogLine('❌ Неверное время: ' + timeStr, 'log-err'); return; }
+        if (!tp) { devLogLine('❌ Неверное время: ' + timeStr, 'log-err'); return { ok: false }; }
         const dt = new Date(dp.y, dp.m - 1, dp.d, tp.h, tp.mi, tp.se, 0);
         const ts = dt.getTime();
         const key = dateKeyFromParts(dp);
@@ -1780,55 +1848,78 @@
             markLocalChange();
             if (hugCount !== before && hugCount > 0 && hugCount % 100 === 0) launchFireworksShow();
             devLogLine(`✅ Добавлена обнимашка: ${key} (счётчик: ${hugCount})`, 'log-ok');
+            if (calendarOverlay.classList.contains('open')) renderCalendar(currentYear, currentMonth);
+            return { ok: true };
         } else {
             const arr = history[key];
-            if (!arr || arr.length === 0) { devLogLine(`❌ В ${key} нет обнимашек для удаления`, 'log-err'); return; }
+            if (!arr || arr.length === 0) { devLogLine(`❌ В ${key} нет обнимашек для удаления`, 'log-err'); return { ok: false }; }
             let bestIdx = -1, bestDiff = Infinity;
             for (let i = 0; i < arr.length; i++) {
                 const diff = Math.abs(arr[i].t - ts);
                 if (diff < bestDiff) { bestDiff = diff; bestIdx = i; }
             }
-            if (bestIdx === -1) { devLogLine(`❌ Не удалось найти обнимашку`, 'log-err'); return; }
+            if (bestIdx === -1) { devLogLine(`❌ Не удалось найти обнимашку`, 'log-err'); return { ok: false }; }
             const removed = arr.splice(bestIdx, 1)[0];
             if (arr.length === 0) delete history[key];
             updateCounter();
             markLocalChange();
             devLogLine(`✅ Удалена обнимашка из ${key} (${formatClickTime(removed.t)}), счётчик: ${hugCount}`, 'log-ok');
+            if (calendarOverlay.classList.contains('open')) renderCalendar(currentYear, currentMonth);
+            return { ok: true };
         }
-        if (calendarOverlay.classList.contains('open')) renderCalendar(currentYear, currentMonth);
     }
     function autoResizeDevInput() {
         devInput.style.height = 'auto';
         const nextH = Math.min(96, Math.max(38, devInput.scrollHeight));
         devInput.style.height = nextH + 'px';
     }
-    function runDevCommand(raw) {
+    async function runDevCommand(raw) {
+        if (!checkDevAccess()) {
+            devLogLine('❌ Доступ к Dev-панели закрыт.', 'log-err');
+            refreshDevAccessUI();
+            return;
+        }
         const cmd = (raw || '').trim();
         if (!cmd) return;
         const preview = cmd.length > 60 ? cmd.slice(0, 60).replace(/\s+/g, ' ') + '…' : cmd.replace(/\s+/g, ' ');
         devLogLine('> ' + preview, 'log-sys');
+
+        let result = { ok: false };
         let m = cmd.match(/^(?:счётчик|счетчик|counter)\s*([+-]?\d+)\s*$/i);
-        if (m) { cmdCounter(m[1]); return; }
-        m = cmd.match(/^([+-])\s*обнимашка\s+(\S+)(?:\s+(\S+))?\s*$/i);
-        if (m) { cmdHug(m[1], m[2], m[3] || null); return; }
-        m = cmd.match(/^(?:импорт|ввод|import)(?:[\s:]+|$)([\s\S]*)$/i);
-        if (m) { cmdImportReport(m[1]); return; }
-        const firstLine = cmd.split(/\r?\n/)[0].trim();
-        const normExport = firstLine.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
-        if (/^(?:экспорт|вывод|скачать|выгрузка|export)\s+(?:за\s+)?все\s+время$/.test(normExport)) {
-            cmdExportAllTimeMonths();
-            return;
+        if (m) {
+            result = cmdCounter(m[1]);
+        } else if ((m = cmd.match(/^([+-])\s*обнимашка\s+(\S+)(?:\s+(\S+))?\s*$/i))) {
+            result = cmdHug(m[1], m[2], m[3] || null);
+        } else if ((m = cmd.match(/^(?:импорт|ввод|import)(?:[\s:]+|$)([\s\S]*)$/i))) {
+            result = cmdImportReport(m[1]);
+        } else {
+            const firstLine = cmd.split(/\r?\n/)[0].trim();
+            const normExport = firstLine.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+            if (/^(?:экспорт|вывод|скачать|выгрузка|export)\s+(?:за\s+)?все\s+время$/.test(normExport)) {
+                result = await cmdExportAllTimeMonths();
+            } else if ((m = firstLine.match(/^(?:экспорт|вывод|скачать|выгрузка|export)(?:\s+(\S+))?(?:\s+(\S+))?(?:\s+(\S+))?\s*$/i))) {
+                result = await cmdExport(m[1] || 'день', m[2] || null, m[3] || null);
+            } else {
+                devLogLine('❌ Неизвестная команда.', 'log-err');
+            }
         }
-        m = firstLine.match(/^(?:экспорт|вывод|скачать|выгрузка|export)(?:\s+(\S+))?(?:\s+(\S+))?(?:\s+(\S+))?\s*$/i);
-        if (m) { cmdExport(m[1] || 'день', m[2] || null, m[3] || null); return; }
-        devLogLine('❌ Неизвестная команда.', 'log-err');
+
+        if (result && result.ok && isOnceDevUserActive()) {
+            await consumeOnceDevAccess();
+        }
     }
     function openDevPanel() {
+        if (!checkDevAccess()) {
+            refreshDevAccessUI();
+            return;
+        }
         devOverlay.classList.add('open');
         try {
             const u = window.Telegram?.WebApp?.initDataUnsafe?.user;
-            if (u && u.username) devUserLabel.textContent = '@' + u.username;
-            else devUserLabel.textContent = '(local)';
+            if (u && u.username) {
+                const suffix = isOnceDevUserActive() ? ' (1 раз)' : '';
+                devUserLabel.textContent = '@' + u.username + suffix;
+            } else devUserLabel.textContent = '(local)';
         } catch (e) { devUserLabel.textContent = ''; }
         autoResizeDevInput();
         setTimeout(() => devInput.focus(), 100);
@@ -2083,7 +2174,7 @@
         resizeFireworksCanvas();
         isInitialized = true;
         await syncFromCloud(true);
-        if (checkDevAccess()) devBtn.classList.add('show');
+        refreshDevAccessUI();
         const today = new Date();
         selectedDate = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
         setTimeout(checkTimezoneChange, 800);
